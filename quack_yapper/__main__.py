@@ -45,6 +45,41 @@ def main() -> None:
             parser.exit(1, "Setup failed unexpectedly.\n")
         return
 
+    if len(sys.argv) > 1 and sys.argv[1] == "dictate":
+        parser = argparse.ArgumentParser(
+            prog="quack-yapper dictate",
+            formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        )
+        parser.add_argument("--seconds", type=float, default=30.0, help="dictation duration")
+        args = parser.parse_args(sys.argv[2:])
+
+        def show_status(status: str) -> None:
+            if status == "STOP":
+                print()
+            print(status, flush=True)
+
+        try:
+            from quack_yapper.composition import SetupRequiredError, configured_dictation
+            from quack_yapper.config import load
+            from quack_yapper.diagnostic import run_timed_dictation
+
+            controller = configured_dictation(load())
+            asyncio.run(
+                run_timed_dictation(
+                    controller,
+                    args.seconds,
+                    on_text=lambda text: print(text, end="", flush=True),
+                    on_status=show_status,
+                )
+            )
+        except KeyboardInterrupt:
+            parser.exit(1, "\nDictation cancelled.\n")
+        except (SetupRequiredError, ValueError) as exc:
+            parser.exit(1, f"Dictation failed: {exc}\n")
+        except Exception:
+            parser.exit(1, "Dictation failed unexpectedly.\n")
+        return
+
     from quack_yapper import app
 
     app.main()

@@ -1,0 +1,26 @@
+from __future__ import annotations
+
+from quack_yapper.audio_devices import device_name_to_index
+from quack_yapper.audio_stream import SoundDeviceAudioSource
+from quack_yapper.config import Config
+from quack_yapper.dictation import DictationController
+from quack_yapper.streaming_transcribe import FasterWhisperSettings, FasterWhisperStreamingTranscriber
+
+
+class SetupRequiredError(RuntimeError):
+    pass
+
+
+def configured_dictation(config: Config) -> DictationController:
+    if config.whisper.device not in {"cpu", "cuda"}:
+        raise SetupRequiredError("run 'quack-yapper setup' before using streaming dictation")
+    device_index = None
+    if config.audio.input_device:
+        device_index = device_name_to_index(config.audio.input_device)
+        if device_index is None:
+            raise SetupRequiredError("the configured microphone is unavailable; rerun 'quack-yapper setup'")
+    source = SoundDeviceAudioSource(device=device_index)
+    transcriber = FasterWhisperStreamingTranscriber(
+        FasterWhisperSettings(model=config.whisper.model, device=config.whisper.device)
+    )
+    return DictationController(source, transcriber)
