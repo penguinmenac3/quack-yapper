@@ -44,7 +44,7 @@ Quack Yapper application
 │   ├── speech segmentation
 │   ├── bounded memory queue with lossless disk spillover
 │   ├── transcription queue
-│   └── stable/tentative transcript assembly
+│   └── append-only stable text stream
 │
 ├── Dictation controller
 │   └── explicit stop → finalize → insert
@@ -52,8 +52,8 @@ Quack Yapper application
 ├── Call controller
 │   ├── endpoint detection
 │   ├── local foreground agent
-│   ├── phrase segmentation
-│   ├── TTS queue and playback
+│   ├── streaming text-to-speech with internal phrase segmentation
+│   ├── audio playback
 │   ├── interruption
 │   └── speech barrier for actions
 │
@@ -69,6 +69,21 @@ Quack Yapper application
 ```
 
 The desktop UI observes and controls these components; it is not the coordinator of all behavior. Long-running work belongs in controllers or services with explicit state and events.
+
+## Replaceable Streaming Interfaces
+
+Core service interfaces use framework-neutral Python types and asynchronous iterators. They do not expose PySide6, sounddevice, faster-whisper, Quack Norris, or a TTS provider.
+
+```text
+AudioFrame stream → StreamingTranscriber → stable string stream
+string stream → StreamingSpeechSynthesizer → AudioFrame stream → AudioPlayer
+```
+
+Transcription emits non-empty, append-only stable strings in order. Concatenating them produces the exact transcript without implicit separators. Tentative hypotheses and overlap reconciliation remain internal. Normal audio-stream completion flushes final text; task cancellation may stop without flushing.
+
+The speech synthesizer owns phrase segmentation because useful boundaries depend on the selected engine. It consumes arbitrary append-only text chunks, buffers as needed, and emits audio while input continues. Normal text-stream completion flushes remaining speech. Playback remains separate so synthesis and output-device implementations can be replaced independently.
+
+Concrete implementations are selected in one application composition location and receive typed implementation-specific configuration. Shared interfaces contain only portable options. User preferences remain separate from generated, versioned hardware profiles.
 
 ## Shared State Model
 
@@ -129,9 +144,9 @@ Speech chunker with overlap
     ↓
 Single transcription queue
     ↓
-Transcript assembler
+Internal transcript reconciliation
     ↓
-Stable text + tentative suffix
+Append-only stable text stream
 ```
 
 ### Work
@@ -172,10 +187,12 @@ Stable text + tentative suffix
 
 #### Transcript assembly
 
-- Maintain committed stable text and a replaceable tentative suffix.
+- Maintain tentative hypotheses and overlap reconciliation entirely inside the transcriber.
 - Reconcile overlapping chunk output without duplicating words.
-- Allow the final pass to revise recent tentative text.
-- Expose structured transcript updates to the UI rather than mutating a text widget from worker code.
+- Emit only non-empty, append-only text that will never be revised.
+- Define emitted strings so exact concatenation produces the transcript without implicit separators.
+- On normal input completion, finalize the remaining tentative text before ending the output stream.
+- Stream stable strings to consumers rather than mutating a text widget from worker code.
 
 #### UI
 
@@ -186,7 +203,7 @@ Stable text + tentative suffix
 - Expand the body with the live transcript from zero height up to a configured maximum.
 - Collapse transcript detail after the user turn while the agent works, with an explicit toggle to reveal it.
 - Mirror high-level listening, waiting, thinking, speaking, and tool activity in the tray icon.
-- Show stable and tentative transcription distinctly enough to debug revisions.
+- Append stable transcription text as it arrives; tentative hypotheses are not exposed to the UI.
 - Keep the transcript editable after stopping.
 - Preserve insertion at the previous cursor.
 - Remove AI Enhance and screenshot enhancement from the replacement UI.
@@ -218,7 +235,7 @@ Do not log captured audio or transcript content by default.
 
 ### Tests
 
-- Unit tests for overlap reconciliation and stable/tentative transcript updates.
+- Unit tests for overlap reconciliation and append-only stable text emission.
 - Unit tests for segment-boundary behavior using synthetic voice/silence events.
 - Setup tests with fake backend probes and benchmark results.
 - Queue and disk-spillover tests that verify audio ordering and cleanup.
@@ -305,10 +322,10 @@ Begin speaking the foreground response before the model has generated the comple
 ### Work
 
 - Evaluate local and remote TTS options against time to first audio, voice quality, cancellation, streaming support, platform reliability, and installation weight.
-- Keep TTS behind a small application-owned interface.
-- Implement a phrase segmenter that consumes streamed text.
-- Flush on natural sentence boundaries, sufficiently long clauses, or a maximum wait.
-- Add a synthesis queue and playback queue.
+- Keep TTS behind a small application-owned interface that consumes an append-only string stream and emits an audio-frame stream.
+- Keep phrase segmentation inside each speech-synthesizer implementation so buffering matches the selected engine.
+- Flush on engine-appropriate natural boundaries or maximum waits.
+- Keep audio playback behind a separate interface and add synthesis and playback queues.
 - Synthesize a later phrase while an earlier phrase is playing.
 - Preserve one assistant message in conversation history regardless of the number of spoken chunks.
 - Expose synthesis and playback state in the UI for diagnosis.

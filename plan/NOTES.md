@@ -282,9 +282,9 @@ Choose after comparing local latency, dependency weight, CPU use, Windows instal
 
 Faster-whisper is not inherently a complete streaming protocol. The implementation may use pause-based overlapping chunks, bounded-duration chunks, or another incremental approach. Validate transcript quality and tail latency with real speech before fixing the algorithm.
 
-### Stable/tentative display
+### Stable-only transcript interface
 
-The UI should expose enough detail to debug transcript revisions, but the exact styling is undecided. Avoid coupling transcript semantics to a text-widget formatting trick.
+Tentative hypotheses remain private to the transcriber. Consumers receive an asynchronous stream of non-empty, append-only stable strings whose exact concatenation forms the transcript. This deliberately trades token-live tentative display for a much smaller replaceable interface.
 
 ### Endpoint timing
 

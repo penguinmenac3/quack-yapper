@@ -139,9 +139,9 @@ Continuous audio capture
     ↓
 Voice activity detection and chunking
     ↓
-Incremental transcription
+Incremental transcription and internal reconciliation
     ↓
-Stable and tentative transcript assembly
+Append-only stable text stream
     ├── Dictation: explicit stop → finalize → insert
     └── Conversation: end of turn → foreground agent
 ```
@@ -155,9 +155,9 @@ end-of-turn detection
 + first speakable TTS phrase
 ```
 
-Short pauses create transcription boundaries; a longer pause may finalize a conversation turn. Adjacent chunks overlap slightly to avoid splitting words. The transcript assembler deduplicates overlap and distinguishes stable text from a tentative suffix.
+Short pauses create transcription boundaries; a longer pause may finalize a conversation turn. Adjacent chunks overlap slightly to avoid splitting words. The transcriber keeps tentative hypotheses and overlap reconciliation internal and emits only non-empty, append-only strings that will never be revised. Exact concatenation of emitted strings produces the transcript without implicit separators.
 
-One transcription queue should initially serialize Whisper decoding. The useful parallelism is that the user speaks the next segment while Whisper transcribes the previous one. Multiple decoder workers should be added only if measurement proves beneficial.
+One transcription queue should initially serialize Whisper decoding. The useful parallelism is that the user speaks the next segment while Whisper transcribes the previous one. Multiple decoder workers should be added only if measurement proves beneficial. Normal audio-input completion flushes the final stable text and ends the stream; cancellation may stop without flushing.
 
 Captured audio is not intentionally dropped when transcription falls behind. A bounded memory queue spills backlog losslessly to temporary disk storage, preserving callback responsiveness without risking unbounded memory growth. If audio can no longer be preserved, the application fails visibly rather than continuing with a silently incomplete transcript.
 
@@ -251,10 +251,10 @@ Agent text streams to both the UI and a speech segmenter:
 ```text
 Agent tokens
     ├── live text
-    └── phrase segmenter → TTS queue → playback
+    └── string stream → speech synthesizer → audio-frame stream → playback
 ```
 
-The segmenter flushes at sentence boundaries, sufficiently long clauses, or a maximum wait. Phrase two can be synthesized while phrase one is playing.
+Each speech-synthesizer implementation owns its phrase segmentation because useful buffering and boundaries depend on the engine. It consumes append-only text while generation continues and emits audio frames as soon as it has speakable output. Playback remains a separate replaceable component. A later phrase can be synthesized while an earlier phrase is playing.
 
 When the user interrupts:
 
