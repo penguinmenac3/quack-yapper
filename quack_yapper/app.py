@@ -9,12 +9,18 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from quack_yapper.config import load as load_config
 from quack_yapper.hotkey import HotkeyBridge, HotkeyListener
-from quack_yapper.overlay.window import OverlayWindow
-from quack_yapper.transcribe import ModelPreloadWorker
+from quack_yapper.overlay.status_window import StatusWindow
 
 
-def _make_tray_icon() -> QIcon:
-    return qta.icon("fa5s.headset", color="white", scale_factor=0.9)
+def _make_tray_icon(state: str = "idle") -> QIcon:
+    icon = {
+        "listening": "fa5s.microphone",
+        "preparing": "fa5s.hourglass-half",
+        "finalizing": "fa5s.hourglass-half",
+        "inserting": "fa5s.arrow-right",
+        "error": "fa5s.exclamation-triangle",
+    }.get(state, "fa5s.microphone-slash")
+    return qta.icon(icon, color="white", scale_factor=0.9)
 
 
 def main() -> None:
@@ -22,11 +28,7 @@ def main() -> None:
     app.setQuitOnLastWindowClosed(False)
 
     config = load_config()
-
-    _preloader = ModelPreloadWorker(config.whisper)
-    _preloader.start()
-
-    overlay = OverlayWindow(config)
+    overlay = StatusWindow(config)
 
     bridge = HotkeyBridge()
     bridge.triggered.connect(overlay.on_hotkey)
@@ -36,9 +38,10 @@ def main() -> None:
 
     tray = QSystemTrayIcon(_make_tray_icon(), app)
     tray.setToolTip("Quack Yapper")
+    overlay.status_changed.connect(lambda state: tray.setIcon(_make_tray_icon(state)))
 
     tray_menu = QMenu()
-    show_action = tray_menu.addAction("Show/Hide")
+    show_action = tray_menu.addAction("Start/Stop Dictation")
     show_action.triggered.connect(overlay.show_window)
     tray_menu.addSeparator()
     exit_action = tray_menu.addAction("Exit")
@@ -51,6 +54,8 @@ def main() -> None:
         else None
     )
     tray.show()
+    app.aboutToQuit.connect(listener.stop)
+    app.aboutToQuit.connect(overlay.shutdown)
 
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     _sigint_timer = QTimer()

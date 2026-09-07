@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -194,12 +194,14 @@ class SoundDeviceAudioSource:
         max_pending_frames: int = 64,
         temp_dir: Path | None = None,
         input_sample_rate: int | None = None,
+        level_callback: Callable[[float], None] | None = None,
         stream_factory: Any = sd.InputStream,
     ) -> None:
         self._device = device
         self._max_pending_frames = max_pending_frames
         self._temp_dir = temp_dir
         self._configured_sample_rate = input_sample_rate
+        self._level_callback = level_callback
         self._stream_factory = stream_factory
         self._stream: Any | None = None
         self._spool: _DiskAudioSpool | None = None
@@ -215,9 +217,16 @@ class SoundDeviceAudioSource:
 
         def callback(indata: np.ndarray, _frames: int, _time: Any, status: Any) -> None:
             if status:
+                logger.warning("Audio input status: %s", status)
                 failure = AudioCaptureOverflow("audio input overflowed")
                 spool.abort(failure)
                 raise sd.CallbackAbort
+            if self._level_callback is not None:
+                values = indata.astype(np.float32) / 32768.0
+                try:
+                    self._level_callback(min(float(np.sqrt(np.mean(values**2))) / 0.1, 1.0))
+                except Exception:
+                    logger.exception("Audio level callback failed")
             try:
                 spool.submit(indata.tobytes())
             except AudioCaptureError:
@@ -230,6 +239,7 @@ class SoundDeviceAudioSource:
                 channels=_CHANNELS,
                 dtype="int16",
                 device=self._device,
+                latency="high",
                 callback=callback,
             )
             self._stream = stream

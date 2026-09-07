@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from math import inf
 from threading import Lock
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -30,6 +31,9 @@ class FasterWhisperSettings:
     beam_size: int = 1
     window_seconds: float = 4.0
     overlap_seconds: float = 0.5
+    vad_threshold: float = 0.5
+    min_silence_duration_ms: int = 300
+    speech_pad_ms: int = 200
 
     def __post_init__(self) -> None:
         if not _MODEL_NAME.fullmatch(self.model):
@@ -40,6 +44,10 @@ class FasterWhisperSettings:
             raise ValueError("beam_size must be positive")
         if self.window_seconds <= 0:
             raise ValueError("window_seconds must be positive")
+        if not 0 <= self.vad_threshold <= 1:
+            raise ValueError("vad_threshold must be between zero and one")
+        if self.min_silence_duration_ms < 0 or self.speech_pad_ms < 0:
+            raise ValueError("VAD durations must not be negative")
         if (
             round(self.overlap_seconds * _SAMPLE_RATE) <= 0
             or round(self.window_seconds * _SAMPLE_RATE)
@@ -63,6 +71,7 @@ class FasterWhisperStreamingTranscriber:
 
     async def preload(self) -> None:
         await asyncio.to_thread(self._get_model)
+        await asyncio.to_thread(self._warm_vad)
 
     def transcribe(self, audio: AudioStream, /) -> TextStream:
         return self._transcribe(audio)
@@ -78,6 +87,7 @@ class FasterWhisperStreamingTranscriber:
         buffer = bytearray()
         buffer_started_at = 0.0
         committed_through = 0.0
+        emitted_text = False
 
         async for frame in audio:
             self._validate_frame(frame)
@@ -87,7 +97,10 @@ class FasterWhisperStreamingTranscriber:
                 stable_through = buffer_started_at + stable_offset
                 words = await self._decode(bytes(buffer[:window_size]))
                 text = self._stable_text(words, buffer_started_at, committed_through, stable_through)
+                if text and not emitted_text:
+                    text = text.lstrip()
                 if text:
+                    emitted_text = True
                     yield text
                 committed_through = stable_through
                 del buffer[:advance_size]
@@ -96,11 +109,20 @@ class FasterWhisperStreamingTranscriber:
         if buffer:
             words = await self._decode(bytes(buffer))
             text = self._stable_text(words, buffer_started_at, committed_through, inf)
+            if text and not emitted_text:
+                text = text.lstrip()
             if text:
                 yield text
 
     async def _decode(self, pcm: bytes) -> tuple[_TimedWord, ...]:
-        return await asyncio.to_thread(self._decode_sync, pcm)
+        started = perf_counter()
+        words = await asyncio.to_thread(self._decode_sync, pcm)
+        logger.debug(
+            "Decoded %.2fs of audio in %.2fs",
+            len(pcm) / (_SAMPLE_RATE * _BYTES_PER_SAMPLE),
+            perf_counter() - started,
+        )
+        return words
 
     def _get_model(self) -> Any:
         if self._model is None:
@@ -129,6 +151,18 @@ class FasterWhisperStreamingTranscriber:
             compute_type="float16" if self._settings.device == "cuda" else "int8",
         )
 
+    def _warm_vad(self) -> None:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        get_speech_timestamps(
+            np.zeros(_SAMPLE_RATE, dtype=np.float32),
+            VadOptions(
+                threshold=self._settings.vad_threshold,
+                min_silence_duration_ms=self._settings.min_silence_duration_ms,
+                speech_pad_ms=self._settings.speech_pad_ms,
+            ),
+        )
+
     def _decode_sync(self, pcm: bytes) -> tuple[_TimedWord, ...]:
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
         with self._decode_lock:
@@ -137,6 +171,12 @@ class FasterWhisperStreamingTranscriber:
                 beam_size=self._settings.beam_size,
                 language=self._settings.language,
                 word_timestamps=True,
+                vad_filter=True,
+                vad_parameters={
+                    "threshold": self._settings.vad_threshold,
+                    "min_silence_duration_ms": self._settings.min_silence_duration_ms,
+                    "speech_pad_ms": self._settings.speech_pad_ms,
+                },
             )
             return tuple(
                 _TimedWord(word.word, float(word.end))

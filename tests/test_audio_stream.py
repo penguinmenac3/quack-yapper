@@ -105,9 +105,12 @@ class DiskAudioSpoolTests(unittest.IsolatedAsyncioTestCase):
 
 class _FakeInputStream:
     started = Event()
+    options = {}
 
-    def __init__(self, callback, **_options) -> None:
+    def __init__(self, callback, **options) -> None:
         self._callback = callback
+        self.options = options
+        type(self).options = options
 
     def start(self) -> None:
         self._callback(np.zeros((48_000, 1), dtype="<i2"), 48_000, None, None)
@@ -123,10 +126,12 @@ class _FakeInputStream:
 class SoundDeviceAudioSourceTests(unittest.IsolatedAsyncioTestCase):
     async def test_streams_canonical_audio_and_flushes_on_stop(self) -> None:
         _FakeInputStream.started.clear()
+        levels: list[float] = []
         with tempfile.TemporaryDirectory() as temp_dir:
             source = SoundDeviceAudioSource(
                 input_sample_rate=48_000,
                 temp_dir=Path(temp_dir),
+                level_callback=levels.append,
                 stream_factory=_FakeInputStream,
             )
 
@@ -140,6 +145,8 @@ class SoundDeviceAudioSourceTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual({frame.sample_rate for frame in frames}, {16_000})
             self.assertEqual(sum(len(frame.pcm) for frame in frames), 16_000 * 2)
+            self.assertEqual(levels, [0.0])
+            self.assertEqual(_FakeInputStream.options["latency"], "high")
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
 
 

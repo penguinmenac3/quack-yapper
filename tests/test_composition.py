@@ -34,7 +34,7 @@ class ConfiguredDictationTests(unittest.TestCase):
 
         controller = configured_dictation(config)
 
-        source_type.assert_called_once_with(device=7)
+        source_type.assert_called_once_with(device=7, level_callback=None)
         transcriber_type.assert_called_once_with(FasterWhisperSettings(model="small", device="cuda"))
         controller_type.assert_called_once_with(source_type.return_value, transcriber_type.return_value)
         self.assertIs(controller, controller_type.return_value)

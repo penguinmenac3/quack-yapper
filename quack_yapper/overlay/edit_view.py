@@ -43,6 +43,12 @@ class WaveformWidget(QWidget):
     def update_amplitude(self, rms: float) -> None:
         self._samples.append(rms)
 
+    def set_animation_running(self, running: bool) -> None:
+        if running:
+            self._timer.start()
+        else:
+            self._timer.stop()
+
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
