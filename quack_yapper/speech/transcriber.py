@@ -133,7 +133,7 @@ class FasterWhisperStreamingTranscriber:
 
     def _load_model(self) -> Any:
         if self._settings.device == "cuda":
-            from quack_yapper.cuda_runtime import configure_cuda_libraries
+            from quack_yapper.speech.cuda import configure_cuda_libraries
 
             configure_cuda_libraries(reexec_linux=False)
         import faster_whisper

@@ -8,7 +8,7 @@ from threading import Event
 
 import numpy as np
 
-from quack_yapper.audio_stream import (
+from quack_yapper.speech.audio import (
     AudioCaptureError,
     AudioCaptureOverflow,
     SoundDeviceAudioSource,
@@ -94,7 +94,7 @@ class DiskAudioSpoolTests(unittest.IsolatedAsyncioTestCase):
                 temp_dir=Path(temp_dir),
                 converter=_FailingConverter(),
             )
-            with self.assertLogs("quack_yapper.audio_stream", level="ERROR"):
+            with self.assertLogs("quack_yapper.speech.audio", level="ERROR"):
                 spool.submit(b"\x00\x00")
                 await asyncio.wait_for(spool.finish(), timeout=1)
 

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from quack_yapper import cuda_runtime
+from quack_yapper.speech import cuda as cuda_runtime
 
 
 class _Distribution:

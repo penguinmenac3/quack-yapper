@@ -8,11 +8,11 @@ from time import perf_counter
 
 import numpy as np
 
-from quack_yapper.audio_devices import list_input_devices
-from quack_yapper.audio_stream import SoundDeviceAudioSource
 from quack_yapper.config import AudioConfig, Config, WhisperConfig, load, save_setup
 from quack_yapper.interfaces import AudioFrame, AudioSource
-from quack_yapper.streaming_transcribe import FasterWhisperSettings, FasterWhisperStreamingTranscriber
+from quack_yapper.speech.audio import SoundDeviceAudioSource
+from quack_yapper.speech.devices import list_input_devices
+from quack_yapper.speech.transcriber import FasterWhisperSettings, FasterWhisperStreamingTranscriber
 
 _MODELS = ("tiny", "base", "small", "large-v3-turbo", "large-v3")
 _DEFAULT_SAMPLE_SECONDS = 30.0

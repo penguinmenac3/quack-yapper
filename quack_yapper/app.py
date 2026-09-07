@@ -8,8 +8,8 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from quack_yapper.config import load as load_config
-from quack_yapper.hotkey import HotkeyBridge, HotkeyListener
-from quack_yapper.overlay.status_window import StatusWindow
+from quack_yapper.desktop.hotkey import HotkeyBridge, HotkeyListener
+from quack_yapper.desktop.status_window import StatusWindow
 
 
 def _make_tray_icon(state: str = "idle") -> QIcon:

@@ -9,7 +9,7 @@ from PySide6.QtCore import QThread, Signal
 from quack_yapper.composition import configured_dictation
 from quack_yapper.config import Config
 from quack_yapper.dictation import DictationController
-from quack_yapper.streaming_transcribe import FasterWhisperStreamingTranscriber
+from quack_yapper.speech.transcriber import FasterWhisperStreamingTranscriber
 
 logger = logging.getLogger(__name__)
 

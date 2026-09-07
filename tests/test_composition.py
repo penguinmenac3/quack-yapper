@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from quack_yapper.composition import SetupRequiredError, configured_dictation
 from quack_yapper.config import Config
-from quack_yapper.streaming_transcribe import FasterWhisperSettings
+from quack_yapper.speech.transcriber import FasterWhisperSettings
 
 
 class ConfiguredDictationTests(unittest.TestCase):

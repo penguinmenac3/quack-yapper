@@ -14,10 +14,10 @@ from PySide6.QtWidgets import (
 )
 
 from quack_yapper.config import Config
-from quack_yapper.insert import insert_text
-from quack_yapper.overlay.waveform import WaveformWidget
-from quack_yapper.qt_dictation import DictationWorker, TranscriberPreloadWorker
-from quack_yapper.streaming_transcribe import FasterWhisperSettings, FasterWhisperStreamingTranscriber
+from quack_yapper.desktop.insert import insert_text
+from quack_yapper.desktop.qt_dictation import DictationWorker, TranscriberPreloadWorker
+from quack_yapper.desktop.waveform import WaveformWidget
+from quack_yapper.speech.transcriber import FasterWhisperSettings, FasterWhisperStreamingTranscriber
 
 _MAX_TRANSCRIPT_HEIGHT = 420
 _SPEECH_LEVEL = 0.03

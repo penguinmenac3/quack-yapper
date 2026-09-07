@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from quack_yapper.diagnostic import run_timed_dictation
+from quack_yapper.commands.dictate import run_timed_dictation
 
 
 class _Controller:

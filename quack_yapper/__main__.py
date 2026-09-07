@@ -6,7 +6,7 @@ import sys
 
 
 def main() -> None:
-    from quack_yapper.cuda_runtime import configure_cuda_libraries
+    from quack_yapper.speech.cuda import configure_cuda_libraries
 
     configure_cuda_libraries()
     if len(sys.argv) > 1 and sys.argv[1] == "setup":
@@ -28,7 +28,7 @@ def main() -> None:
         )
         args = parser.parse_args(sys.argv[2:])
         try:
-            from quack_yapper.setup_command import SetupError, run_setup
+            from quack_yapper.commands.setup import SetupError, run_setup
 
             asyncio.run(
                 run_setup(
@@ -61,7 +61,7 @@ def main() -> None:
         try:
             from quack_yapper.composition import SetupRequiredError, configured_dictation
             from quack_yapper.config import load
-            from quack_yapper.diagnostic import run_timed_dictation
+            from quack_yapper.commands.dictate import run_timed_dictation
 
             controller = configured_dictation(load())
             asyncio.run(

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from quack_yapper.audio_devices import device_name_to_index
-from quack_yapper.audio_stream import SoundDeviceAudioSource
 from quack_yapper.config import Config
 from quack_yapper.dictation import DictationController
-from quack_yapper.streaming_transcribe import FasterWhisperSettings, FasterWhisperStreamingTranscriber
+from quack_yapper.speech.audio import SoundDeviceAudioSource
+from quack_yapper.speech.devices import device_name_to_index
+from quack_yapper.speech.transcriber import FasterWhisperSettings, FasterWhisperStreamingTranscriber
 
 
 class SetupRequiredError(RuntimeError):

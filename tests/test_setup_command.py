@@ -4,7 +4,7 @@ import unittest
 
 from quack_yapper.config import Config
 from quack_yapper.interfaces import AudioFrame
-from quack_yapper.setup_command import (
+from quack_yapper.commands.setup import (
     BenchmarkResult,
     SetupError,
     _failure_reason,

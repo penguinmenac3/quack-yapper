@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from quack_yapper.interfaces import AudioFrame
-from quack_yapper.streaming_transcribe import (
+from quack_yapper.speech.transcriber import (
     FasterWhisperSettings,
     FasterWhisperStreamingTranscriber,
 )
