@@ -13,8 +13,8 @@ class SaveSetupTests(unittest.TestCase):
         existing = """[audio]
 input_device = "Webcam"
 
-[ai_enhance]
-api_key = "FAKE-KEY-FOR-TESTING"
+[legacy]
+setting = "preserved"
 
 [whisper]
 model = "base"
@@ -36,7 +36,7 @@ theme = "dark"
 
             self.assertEqual(parsed["whisper"], {"model": "small", "device": "cuda"})
             self.assertEqual(parsed["audio"]["input_device"], 'Headset "Primary"')
-            self.assertEqual(parsed["ai_enhance"]["api_key"], "FAKE-KEY-FOR-TESTING")
+            self.assertEqual(parsed["legacy"]["setting"], "preserved")
             self.assertEqual(parsed["ui"]["theme"], "dark")
             self.assertEqual([item.name for item in Path(temp_dir).iterdir()], [path.name])
 

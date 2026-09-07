@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from quack_yapper.config import Config
 from quack_yapper.insert import insert_text
-from quack_yapper.overlay.edit_view import WaveformWidget
+from quack_yapper.overlay.waveform import WaveformWidget
 from quack_yapper.qt_dictation import DictationWorker, TranscriberPreloadWorker
 from quack_yapper.streaming_transcribe import FasterWhisperSettings, FasterWhisperStreamingTranscriber
 

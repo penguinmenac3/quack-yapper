@@ -1,17 +1,14 @@
 [project]
 name = "quack-yapper"
 version = "0.1.0"
-description = "Lightweight desktop overlay for system-wide voice dictation with AI-enhanced text insertion."
+description = "Voice-first desktop agent and real-time dictation application."
 requires-python = ">=3.11"
 dependencies = [
     "PySide6",
     "sounddevice",
     "numpy",
     "faster-whisper",
-    "httpx",
-    "mss",
     "pynput",
-    "boto3",
     "qtawesome",
 ]
 
