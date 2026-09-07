@@ -29,6 +29,16 @@ AudioStream: TypeAlias = AsyncIterable[AudioFrame]
 TextStream: TypeAlias = AsyncIterator[str]
 
 
+class AudioSource(Protocol):
+    def capture(self) -> AsyncIterator[AudioFrame]:
+        """Start capture and stream audio until stop completes."""
+        ...
+
+    async def stop(self) -> None:
+        """Stop capture and finish the stream without dropping queued audio."""
+        ...
+
+
 class StreamingTranscriber(Protocol):
     def transcribe(self, audio: AudioStream, /) -> TextStream:
         """Consume mono 16 kHz PCM16 and emit stable strings for exact concatenation.
