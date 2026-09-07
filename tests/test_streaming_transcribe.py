@@ -30,6 +30,10 @@ async def _audio(seconds: int, sample_rate: int = _SAMPLES_PER_SECOND):
 
 
 class FasterWhisperSettingsTests(unittest.TestCase):
+    def test_requires_an_explicit_setup_device(self) -> None:
+        with self.assertRaisesRegex(ValueError, "cpu or cuda"):
+            FasterWhisperSettings(device="auto")
+
     def test_rejects_overlap_without_room_for_progress(self) -> None:
         with self.assertRaisesRegex(ValueError, "less than half"):
             FasterWhisperSettings(window_seconds=4, overlap_seconds=2)

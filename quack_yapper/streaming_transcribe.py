@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from math import inf
 from threading import Lock
@@ -18,25 +19,23 @@ _SAMPLE_RATE = 16_000
 _CHANNELS = 1
 _SAMPLE_WIDTH = 2
 _BYTES_PER_SAMPLE = _CHANNELS * _SAMPLE_WIDTH
+_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 @dataclass(frozen=True, slots=True)
 class FasterWhisperSettings:
     model: str = "base"
     device: str = "cpu"
-    compute_type: str = "default"
     language: str | None = None
     beam_size: int = 1
     window_seconds: float = 4.0
     overlap_seconds: float = 0.5
 
     def __post_init__(self) -> None:
-        if not self.model:
-            raise ValueError("model must not be empty")
-        if not self.device:
-            raise ValueError("device must not be empty")
-        if not self.compute_type:
-            raise ValueError("compute_type must not be empty")
+        if not _MODEL_NAME.fullmatch(self.model):
+            raise ValueError("model must be a safe model name")
+        if self.device not in {"cpu", "cuda"}:
+            raise ValueError("device must be cpu or cuda")
         if self.beam_size <= 0:
             raise ValueError("beam_size must be positive")
         if self.window_seconds <= 0:
@@ -61,6 +60,9 @@ class FasterWhisperStreamingTranscriber:
         self._model = model
         self._model_lock = Lock()
         self._decode_lock = Lock()
+
+    async def preload(self) -> None:
+        await asyncio.to_thread(self._get_model)
 
     def transcribe(self, audio: AudioStream, /) -> TextStream:
         return self._transcribe(audio)
@@ -108,6 +110,10 @@ class FasterWhisperStreamingTranscriber:
         return self._model
 
     def _load_model(self) -> Any:
+        if self._settings.device == "cuda":
+            from quack_yapper.cuda_runtime import configure_cuda_libraries
+
+            configure_cuda_libraries(reexec_linux=False)
         import faster_whisper
         from faster_whisper import WhisperModel
 
@@ -120,7 +126,7 @@ class FasterWhisperStreamingTranscriber:
         return WhisperModel(
             str(model_path),
             device=self._settings.device,
-            compute_type=self._settings.compute_type,
+            compute_type="float16" if self._settings.device == "cuda" else "int8",
         )
 
     def _decode_sync(self, pcm: bytes) -> tuple[_TimedWord, ...]:

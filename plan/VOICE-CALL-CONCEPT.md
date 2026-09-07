@@ -163,9 +163,9 @@ Captured audio is not intentionally dropped when transcription falls behind. A b
 
 ### Hardware Setup
 
-`quack-yapper setup` probes usable GPU and CPU execution paths, benchmarks practical Whisper model and compute-type combinations, and persists a device-specific profile. Normal launches reuse that proven configuration instead of repeating unsupported GPU attempts or model-size experiments.
+`quack-yapper setup` tries GPU and CPU execution and benchmarks practical Whisper model sizes. It writes only the best real-time-capable model and `cpu` or `cuda` device into the existing application configuration; compute type and benchmark details remain internal.
 
-The selected profile must sustain faster-than-real-time transcription with enough headroom for the surrounding application. Setup remains rerunnable and overridable because microphones, drivers, and compute hardware can change. Exact benchmark material and pass thresholds are established from cross-platform measurements.
+Normal launches load that model and device directly. No separate hardware profile exists. If the saved choice no longer works after a hardware or driver change, the user reruns setup. Exact benchmark material and pass thresholds are established from cross-platform measurements.
 
 ### Dictation Mode
 

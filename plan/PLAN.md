@@ -33,10 +33,10 @@ Quack Yapper application
 │   ├── live user transcript
 │   └── streamed agent response
 │
-├── Hardware profile
-│   ├── CPU and GPU capability probe
-│   ├── model and compute-type benchmark
-│   └── persisted automatic selection
+├── Setup selection
+│   ├── CPU and GPU trial
+│   ├── model-size benchmark
+│   └── selected model and device in application config
 │
 ├── Shared speech input
 │   ├── continuous audio capture
@@ -83,7 +83,7 @@ Transcription emits non-empty, append-only stable strings in order. Concatenatin
 
 The speech synthesizer owns phrase segmentation because useful boundaries depend on the selected engine. It consumes arbitrary append-only text chunks, buffers as needed, and emits audio while input continues. Normal text-stream completion flushes remaining speech. Playback remains separate so synthesis and output-device implementations can be replaced independently.
 
-Concrete implementations are selected in one application composition location and receive typed implementation-specific configuration. Shared interfaces contain only portable options. User preferences remain separate from generated, versioned hardware profiles.
+Concrete implementations are selected in one application composition location and receive typed implementation-specific configuration. Shared interfaces contain only portable options. Setup writes the selected transcription model and `cpu` or `cuda` into the existing application configuration.
 
 ## Shared State Model
 
@@ -154,11 +154,15 @@ Append-only stable text stream
 #### Hardware setup and calibration
 
 - Add an explicit `quack-yapper setup` command that can also be offered on first launch.
-- Probe usable GPU execution first and retain a tested CPU fallback.
-- Benchmark practical Whisper model and compute-type combinations rather than retrying unsupported configurations on every launch.
-- Select a configuration that transcribes faster than real time with enough headroom for capture, UI, and later call processing.
-- Persist the chosen backend, model, compute type, hardware identity, and benchmark evidence.
-- Allow manual reruns and overrides when hardware or drivers change.
+- List valid capture devices and let the user select the microphone used for the benchmark.
+- Show a 30-second reading passage with explicit start and stop cues.
+- Try GPU execution first and retain CPU as a fallback.
+- Keep NVIDIA CUDA runtime packages opt-in through `uv sync --extra cuda`; CPU installations remain lean.
+- Benchmark practical Whisper model sizes on each available device.
+- Select the best model that transcribes faster than real time with enough headroom for capture, UI, and later call processing.
+- Write only the selected model name and `cpu` or `cuda` into the existing `[whisper]` application configuration; do not create a separate hardware profile.
+- Allow manual reruns when hardware or drivers change or the saved choice no longer loads.
+- Show each candidate transcript and a prefix-aware word accuracy score for information only.
 - Keep the benchmark audio and pass threshold replaceable until measurements establish reliable defaults.
 
 #### Audio capture
@@ -229,7 +233,7 @@ Do not log captured audio or transcript content by default.
 - Overlapping chunks do not routinely duplicate or omit words.
 - The finalized text can be inserted at the previous cursor.
 - Microphone capture remains responsive while transcription runs.
-- Setup selects and persists a working CPU or GPU profile instead of repeating failed probes during normal launch.
+- Setup writes a working model and device into the existing configuration instead of repeating trials during normal launch.
 - Temporary transcription backlog catches up without losing captured audio.
 - The milestone is manually verified on Windows and Linux.
 

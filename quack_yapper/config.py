@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import json
 import logging
+import os
+import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,6 +15,7 @@ CONFIG_DIR = Path.home() / ".config" / "quack-yapper"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 PROMPT_FILE = CONFIG_DIR / "enhance-prompt.md"
 MODELS_DIR = CONFIG_DIR / "models"
+_SAFE_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 _DEFAULT_CONFIG_TOML = """\
 [hotkeys]
@@ -158,6 +163,52 @@ def save(config: Config) -> None:
     )
     CONFIG_FILE.write_text(content, encoding="utf-8")
     logger.debug("Config saved to %s", CONFIG_FILE)
+
+
+def save_setup(audio: AudioConfig, whisper: WhisperConfig, path: Path = CONFIG_FILE) -> None:
+    if not isinstance(audio.input_device, str) or len(audio.input_device) > 512:
+        raise ValueError("input_device must be a short string")
+    if not _SAFE_MODEL_NAME.fullmatch(whisper.model):
+        raise ValueError("model must be a safe model name")
+    if whisper.device not in {"cpu", "cuda"}:
+        raise ValueError("device must be cpu or cuda")
+    if path == CONFIG_FILE:
+        _ensure_defaults()
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    lines = existing.splitlines()
+    _replace_section(lines, "audio", [f"input_device = {json.dumps(audio.input_device, ensure_ascii=False)}"])
+    _replace_section(
+        lines,
+        "whisper",
+        [f'model = "{whisper.model}"', f'device = "{whisper.device}"'],
+    )
+    content = "\n".join(lines) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _replace_section(lines: list[str], name: str, body: list[str]) -> None:
+    heading = f"[{name}]"
+    start = next((index for index, line in enumerate(lines) if line.strip() == heading), len(lines))
+    end = next(
+        (index for index in range(start + 1, len(lines)) if lines[index].strip().startswith("[")),
+        len(lines),
+    )
+    section = [heading, *body]
+    if start == len(lines):
+        lines += ([""] if lines and lines[-1] else []) + section
+    else:
+        lines[start:end] = section
 
 
 def enhance_prompt() -> str:

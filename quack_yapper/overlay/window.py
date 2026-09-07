@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
 from quack_yapper import config as cfg_module
 from quack_yapper import screenshot as screenshot_module
 from quack_yapper.ai_enhance import EnhanceWorker
-from quack_yapper.audio import AudioRecorder, device_name_to_index, list_input_devices
+from quack_yapper.audio import AudioRecorder
+from quack_yapper.audio_devices import device_name_to_index, list_input_devices
 from quack_yapper.config import Config
 from quack_yapper.insert import insert_text
 from quack_yapper.llm_adapter import make_adapter

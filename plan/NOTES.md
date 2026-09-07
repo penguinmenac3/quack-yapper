@@ -54,9 +54,9 @@ Parallelism means overlapping pipeline stages, not automatically running many Wh
 
 ### Setup calibrates transcription to the device
 
-Add an explicit `quack-yapper setup` entry point. It should probe usable GPU and CPU execution paths, benchmark practical Whisper model and compute-type combinations, and persist the selected hardware profile so normal launches do not repeat expensive or failing probes.
+Add an explicit `quack-yapper setup` entry point. It should try GPU and CPU execution, benchmark practical Whisper model sizes, and write the selected model and `cpu` or `cuda` into the existing `WhisperConfig`.
 
-The selected configuration must sustain real-time transcription with enough headroom for the rest of the application. Setup should report its evidence and allow manual reruns or overrides. Exact benchmark audio and pass thresholds remain experimental.
+The selected combination must sustain real-time transcription with enough headroom for the rest of the application. Benchmark evidence and compute details remain internal to setup. NVIDIA runtime packages are an opt-in `cuda` dependency extra so CPU installations remain lean. Do not create a separate hardware profile. A load failure asks the user to rerun setup.
 
 ### Captured audio is not intentionally dropped
 
