@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from math import inf
+from threading import Lock
+from typing import Any
+
+import numpy as np
+
+from quack_yapper.config import MODELS_DIR
+from quack_yapper.interfaces import AudioFrame, AudioStream, TextStream
+
+logger = logging.getLogger(__name__)
+
+_SAMPLE_RATE = 16_000
+_CHANNELS = 1
+_SAMPLE_WIDTH = 2
+_BYTES_PER_SAMPLE = _CHANNELS * _SAMPLE_WIDTH
+
+
+@dataclass(frozen=True, slots=True)
+class FasterWhisperSettings:
+    model: str = "base"
+    device: str = "cpu"
+    compute_type: str = "default"
+    language: str | None = None
+    beam_size: int = 1
+    window_seconds: float = 4.0
+    overlap_seconds: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not self.model:
+            raise ValueError("model must not be empty")
+        if not self.device:
+            raise ValueError("device must not be empty")
+        if not self.compute_type:
+            raise ValueError("compute_type must not be empty")
+        if self.beam_size <= 0:
+            raise ValueError("beam_size must be positive")
+        if self.window_seconds <= 0:
+            raise ValueError("window_seconds must be positive")
+        if (
+            round(self.overlap_seconds * _SAMPLE_RATE) <= 0
+            or round(self.window_seconds * _SAMPLE_RATE)
+            <= 2 * round(self.overlap_seconds * _SAMPLE_RATE)
+        ):
+            raise ValueError("overlap_seconds must be positive and less than half the window")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimedWord:
+    text: str
+    end: float
+
+
+class FasterWhisperStreamingTranscriber:
+    def __init__(self, settings: FasterWhisperSettings, model: Any | None = None) -> None:
+        self._settings = settings
+        self._model = model
+        self._model_lock = Lock()
+        self._decode_lock = Lock()
+
+    def transcribe(self, audio: AudioStream, /) -> TextStream:
+        return self._transcribe(audio)
+
+    async def _transcribe(self, audio: AudioStream) -> TextStream:
+        window_samples = round(self._settings.window_seconds * _SAMPLE_RATE)
+        overlap_samples = round(self._settings.overlap_seconds * _SAMPLE_RATE)
+        advance_samples = window_samples - 2 * overlap_samples
+        window_size = window_samples * _BYTES_PER_SAMPLE
+        advance_size = advance_samples * _BYTES_PER_SAMPLE
+        advance_seconds = advance_samples / _SAMPLE_RATE
+        stable_offset = (window_samples - overlap_samples) / _SAMPLE_RATE
+        buffer = bytearray()
+        buffer_started_at = 0.0
+        committed_through = 0.0
+
+        async for frame in audio:
+            self._validate_frame(frame)
+            buffer.extend(frame.pcm)
+
+            while len(buffer) >= window_size:
+                stable_through = buffer_started_at + stable_offset
+                words = await self._decode(bytes(buffer[:window_size]))
+                text = self._stable_text(words, buffer_started_at, committed_through, stable_through)
+                if text:
+                    yield text
+                committed_through = stable_through
+                del buffer[:advance_size]
+                buffer_started_at += advance_seconds
+
+        if buffer:
+            words = await self._decode(bytes(buffer))
+            text = self._stable_text(words, buffer_started_at, committed_through, inf)
+            if text:
+                yield text
+
+    async def _decode(self, pcm: bytes) -> tuple[_TimedWord, ...]:
+        return await asyncio.to_thread(self._decode_sync, pcm)
+
+    def _get_model(self) -> Any:
+        if self._model is None:
+            with self._model_lock:
+                if self._model is None:
+                    self._model = self._load_model()
+        return self._model
+
+    def _load_model(self) -> Any:
+        import faster_whisper
+        from faster_whisper import WhisperModel
+
+        model_path = MODELS_DIR / self._settings.model
+        if not model_path.exists():
+            logger.info("Downloading Whisper model '%s' to %s", self._settings.model, model_path)
+            MODELS_DIR.mkdir(parents=True, exist_ok=True)
+            faster_whisper.download_model(self._settings.model, str(model_path))
+        logger.info("Loading Whisper model '%s' on %s", self._settings.model, self._settings.device)
+        return WhisperModel(
+            str(model_path),
+            device=self._settings.device,
+            compute_type=self._settings.compute_type,
+        )
+
+    def _decode_sync(self, pcm: bytes) -> tuple[_TimedWord, ...]:
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+        with self._decode_lock:
+            segments, _ = self._get_model().transcribe(
+                samples,
+                beam_size=self._settings.beam_size,
+                language=self._settings.language,
+                word_timestamps=True,
+            )
+            return tuple(
+                _TimedWord(word.word, float(word.end))
+                for segment in segments
+                for word in (segment.words or ())
+                if word.word and word.end is not None
+            )
+
+    @staticmethod
+    def _stable_text(
+        words: tuple[_TimedWord, ...],
+        window_started_at: float,
+        committed_through: float,
+        stable_through: float,
+    ) -> str:
+        return "".join(
+            word.text
+            for word in words
+            if committed_through < window_started_at + word.end <= stable_through
+        )
+
+    @staticmethod
+    def _validate_frame(frame: AudioFrame) -> None:
+        if (
+            frame.sample_rate != _SAMPLE_RATE
+            or frame.channels != _CHANNELS
+            or frame.sample_width != _SAMPLE_WIDTH
+        ):
+            raise ValueError("transcription requires mono 16 kHz PCM16 audio")
