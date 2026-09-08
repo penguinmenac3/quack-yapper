@@ -2,7 +2,7 @@
 name = "quack-yapper"
 version = "0.1.0"
 description = "Voice-first desktop agent and real-time dictation application."
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "PySide6",
     "sounddevice",
@@ -10,6 +10,7 @@ dependencies = [
     "faster-whisper",
     "pynput",
     "qtawesome",
+    "quack-norris==4.0.0",
 ]
 
 [project.scripts]

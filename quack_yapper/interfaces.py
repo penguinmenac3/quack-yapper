@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Sequence
 from dataclasses import dataclass
-from typing import Protocol, TypeAlias
+from typing import Literal, Protocol, TypeAlias
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +46,31 @@ class StreamingTranscriber(Protocol):
         Normal input completion flushes pending text. Cancellation may stop without flushing.
         """
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationMessage:
+    role: Literal["user", "assistant"]
+    content: str
+
+    def __post_init__(self) -> None:
+        if self.role not in {"user", "assistant"}:
+            raise ValueError("role must be user or assistant")
+        if not isinstance(self.content, str) or not self.content:
+            raise ValueError("content must be a non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
+class AgentText:
+    text: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.text, str) or not self.text:
+            raise ValueError("text must be a non-empty string")
+
+
+class ConversationAgent(Protocol):
+    def respond(self, messages: Sequence[ConversationMessage], /) -> AsyncIterator[AgentText]: ...
 
 
 class StreamingSpeechSynthesizer(Protocol):

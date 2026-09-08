@@ -6,7 +6,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from quack_yapper.config import AudioConfig, WhisperConfig, save_speech_config
+from quack_yapper.config import AudioConfig, Config, WhisperConfig, save_speech_config
+
+
+class HotkeyConfigTests(unittest.TestCase):
+    def test_has_separate_dictation_and_call_defaults(self) -> None:
+        config = Config()
+
+        self.assertEqual(config.hotkeys.toggle_recording, "ctrl+shift+z")
+        self.assertEqual(config.hotkeys.toggle_call, "ctrl+shift+x")
 
 
 class SaveSetupTests(unittest.TestCase):

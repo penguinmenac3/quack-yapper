@@ -1,6 +1,18 @@
 import unittest
 
-from quack_yapper.interfaces import AudioFrame
+from quack_yapper.interfaces import AgentText, AudioFrame, ConversationMessage
+
+
+class ConversationContractTests(unittest.TestCase):
+    def test_accepts_portable_messages_and_agent_text(self) -> None:
+        self.assertEqual(ConversationMessage("user", "hello").content, "hello")
+        self.assertEqual(AgentText("hi").text, "hi")
+
+    def test_rejects_invalid_messages_and_empty_output(self) -> None:
+        with self.assertRaisesRegex(ValueError, "role"):
+            ConversationMessage("system", "hidden")
+        with self.assertRaisesRegex(ValueError, "non-empty"):
+            AgentText("")
 
 
 class AudioFrameTests(unittest.TestCase):

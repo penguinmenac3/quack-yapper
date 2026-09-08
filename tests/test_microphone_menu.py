@@ -60,7 +60,7 @@ class MicrophoneMenuTests(unittest.TestCase):
         failures: list[str] = []
         menu.selection_failed.connect(failures.append)
 
-        with self.assertLogs("quack_yapper.desktop.microphone_menu", level="ERROR"):
+        with self.assertLogs("quack_yapper.desktop.microphone_menu", level="WARNING"):
             menu._select("Headset")
 
         self.assertEqual(config.audio.input_device, "")
