@@ -73,6 +73,12 @@ class ConversationAgent(Protocol):
     def respond(self, messages: Sequence[ConversationMessage], /) -> AsyncIterator[AgentText]: ...
 
 
+class UserTurnSource(Protocol):
+    def capture_turn(self) -> TextStream: ...
+
+    async def stop(self) -> None: ...
+
+
 class StreamingSpeechSynthesizer(Protocol):
     def synthesize(self, text: AsyncIterable[str], /) -> AsyncIterator[AudioFrame]:
         """Segment append-only text internally and emit audio while input continues.
