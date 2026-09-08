@@ -14,7 +14,7 @@ class HotkeyConfigTests(unittest.TestCase):
         config = Config()
 
         self.assertEqual(config.hotkeys.toggle_recording, "ctrl+shift+z")
-        self.assertEqual(config.hotkeys.toggle_call, "ctrl+shift+x")
+        self.assertEqual(config.hotkeys.toggle_call, "ctrl+shift+a")
 
 
 class SaveSetupTests(unittest.TestCase):

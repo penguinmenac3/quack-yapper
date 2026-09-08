@@ -20,7 +20,7 @@ _SAFE_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _DEFAULT_CONFIG_TOML = """\
 [hotkeys]
 toggle_recording = "ctrl+shift+z"
-toggle_call = "ctrl+shift+x"
+toggle_call = "ctrl+shift+a"
 
 [ui]
 theme = "dark"  # dark | light
@@ -43,7 +43,7 @@ class WhisperConfig:
 @dataclass
 class HotkeyConfig:
     toggle_recording: str = "ctrl+shift+z"
-    toggle_call: str = "ctrl+shift+x"
+    toggle_call: str = "ctrl+shift+a"
 
 
 @dataclass
@@ -81,7 +81,7 @@ def load() -> Config:
     return Config(
         hotkeys=HotkeyConfig(
             toggle_recording=hotkeys_raw.get("toggle_recording", "ctrl+shift+z"),
-            toggle_call=hotkeys_raw.get("toggle_call", "ctrl+shift+x"),
+            toggle_call=hotkeys_raw.get("toggle_call", "ctrl+shift+a"),
         ),
         whisper=WhisperConfig(
             model=whisper_raw.get("model", "base"),
