@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from quack_yapper.config import load as load_config
 from quack_yapper.desktop.hotkey import HotkeyBridge, HotkeyListener
+from quack_yapper.desktop.microphone_menu import MicrophoneMenu
 from quack_yapper.desktop.status_window import StatusWindow
 
 
@@ -43,6 +44,11 @@ def main() -> None:
     tray_menu = QMenu()
     show_action = tray_menu.addAction("Start/Stop Dictation")
     show_action.triggered.connect(overlay.show_window)
+    microphone_menu = MicrophoneMenu(config, overlay.is_busy, tray_menu)
+    microphone_menu.selection_failed.connect(
+        lambda message: tray.showMessage("Quack Yapper", message, QSystemTrayIcon.MessageIcon.Warning, 4000)
+    )
+    tray_menu.addMenu(microphone_menu)
     tray_menu.addSeparator()
     exit_action = tray_menu.addAction("Exit")
     exit_action.triggered.connect(app.quit)

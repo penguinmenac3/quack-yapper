@@ -8,7 +8,7 @@ from time import perf_counter
 
 import numpy as np
 
-from quack_yapper.config import AudioConfig, Config, WhisperConfig, load, save_setup
+from quack_yapper.config import AudioConfig, Config, WhisperConfig, load, save_speech_config
 from quack_yapper.interfaces import AudioFrame, AudioSource
 from quack_yapper.speech.audio import SoundDeviceAudioSource
 from quack_yapper.speech.devices import list_input_devices
@@ -65,7 +65,7 @@ async def run_setup(
     config: Config | None = None,
     input_devices: list[tuple[int, str]] | None = None,
     input_fn: Callable[[str], str] = input,
-    save_config: Callable[[AudioConfig, WhisperConfig], None] = save_setup,
+    save_config: Callable[[AudioConfig, WhisperConfig], None] = save_speech_config,
 ) -> SetupSelection:
     if sample_seconds <= 0:
         raise ValueError("sample_seconds must be positive")

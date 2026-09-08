@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -92,7 +93,7 @@ def load() -> Config:
     )
 
 
-def save_setup(audio: AudioConfig, whisper: WhisperConfig, path: Path = CONFIG_FILE) -> None:
+def save_speech_config(audio: AudioConfig, whisper: WhisperConfig, path: Path = CONFIG_FILE) -> None:
     if not isinstance(audio.input_device, str) or len(audio.input_device) > 512:
         raise ValueError("input_device must be a short string")
     if not _SAFE_MODEL_NAME.fullmatch(whisper.model):
@@ -118,10 +119,23 @@ def save_setup(audio: AudioConfig, whisper: WhisperConfig, path: Path = CONFIG_F
             output.write(content)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary, path)
+        _replace_with_retry(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def _replace_with_retry(source: Path, destination: Path) -> None:
+    for attempt in range(5):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise PermissionError(
+                    "configuration file is in use; close any editor holding it and retry"
+                ) from None
+            time.sleep(0.05 * 2**attempt)
 
 
 def _replace_section(lines: list[str], name: str, body: list[str]) -> None:

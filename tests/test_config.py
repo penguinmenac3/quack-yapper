@@ -4,8 +4,9 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from quack_yapper.config import AudioConfig, WhisperConfig, save_setup
+from quack_yapper.config import AudioConfig, WhisperConfig, save_speech_config
 
 
 class SaveSetupTests(unittest.TestCase):
@@ -27,7 +28,7 @@ theme = "dark"
             path = Path(temp_dir) / "config.toml"
             path.write_text(existing, encoding="utf-8")
 
-            save_setup(
+            save_speech_config(
                 AudioConfig(input_device='Headset "Primary"'),
                 WhisperConfig(model="small", device="cuda"),
                 path,
@@ -45,7 +46,7 @@ theme = "dark"
             path = Path(temp_dir) / "config.toml"
             path.write_text('[audio]\ninput_device = ""\n', encoding="utf-8")
 
-            save_setup(
+            save_speech_config(
                 AudioConfig(input_device="Webcam"),
                 WhisperConfig(model="tiny", device="cpu"),
                 path,
@@ -56,13 +57,25 @@ theme = "dark"
                 {"model": "tiny", "device": "cpu"},
             )
 
+    @patch("quack_yapper.config.time.sleep")
+    @patch("quack_yapper.config.os.replace", side_effect=[PermissionError, None])
+    def test_retries_transient_windows_file_lock(self, replace, sleep) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "config.toml"
+            path.write_text("", encoding="utf-8")
+
+            save_speech_config(AudioConfig(), WhisperConfig(model="base", device="cpu"), path)
+
+            self.assertEqual(replace.call_count, 2)
+            sleep.assert_called_once_with(0.05)
+
     def test_rejects_unsafe_setup_results(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "config.toml"
             with self.assertRaisesRegex(ValueError, "safe model name"):
-                save_setup(AudioConfig(), WhisperConfig(model="../../escape", device="cpu"), path)
+                save_speech_config(AudioConfig(), WhisperConfig(model="../../escape", device="cpu"), path)
             with self.assertRaisesRegex(ValueError, "cpu or cuda"):
-                save_setup(AudioConfig(), WhisperConfig(model="base", device="auto"), path)
+                save_speech_config(AudioConfig(), WhisperConfig(model="base", device="auto"), path)
 
 
 if __name__ == "__main__":

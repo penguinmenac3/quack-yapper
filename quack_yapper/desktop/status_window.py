@@ -149,6 +149,9 @@ class StatusWindow(QWidget):
     def show_window(self) -> None:
         self.toggle_dictation()
 
+    def is_busy(self) -> bool:
+        return self._start_pending or (self._worker is not None and self._worker.isRunning())
+
     def on_hotkey(self) -> None:
         self.toggle_dictation()
 
