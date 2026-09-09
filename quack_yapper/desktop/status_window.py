@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 
 import qtawesome as qta
 from PySide6.QtCore import QPoint, QTimer, Signal, Qt
@@ -21,6 +22,11 @@ _SPEECH_LEVEL = 0.03
 _SILENCE_DELAY_MS = 400
 
 logger = logging.getLogger(__name__)
+
+
+def _is_dark_time(now: datetime | None = None) -> bool:
+    hour = (now or datetime.now()).hour
+    return hour < 9 or hour >= 17
 
 
 class StatusWindow(QWidget):
@@ -56,16 +62,6 @@ class StatusWindow(QWidget):
         self.preload_voice(config.tts.voice)
 
     def _build_ui(self) -> None:
-        dark = self._config.ui.theme == "dark"
-        background = "#30343b" if dark else "#eff1f5"
-        border = "#5b616b" if dark else "#acb0be"
-        muted = "#b4bbc6" if dark else "#6c6f85"
-        accent = "#9ccfd8" if dark else "#1e66f5"
-        self._wave_background = background
-        self._wave_active_color = accent
-        self._wave_speech_color = "#a6e3a1" if dark else "#40a02b"
-        self._wave_silent_color = muted
-
         self.setFixedSize(92, 52)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -82,9 +78,19 @@ class StatusWindow(QWidget):
         header.addWidget(self._mode_icon)
         self._waveform = WaveformWidget()
         self._waveform.setFixedSize(34, 34)
-        self._waveform.set_colors(background, muted)
         header.addWidget(self._waveform, stretch=1)
+        self._apply_theme()
 
+    def _apply_theme(self) -> None:
+        self._dark = _is_dark_time()
+        background = "#30343b" if self._dark else "#eff1f5"
+        border = "#5b616b" if self._dark else "#acb0be"
+        muted = "#b4bbc6" if self._dark else "#6c6f85"
+        self._wave_background = background
+        self._wave_active_color = "#9ccfd8" if self._dark else "#1e66f5"
+        self._wave_speech_color = "#a6e3a1" if self._dark else "#40a02b"
+        self._wave_silent_color = muted
+        self._waveform.set_colors(background, muted)
         self.setStyleSheet(
             f"""
             QFrame#statusCard {{
@@ -316,11 +322,11 @@ class StatusWindow(QWidget):
         self._set_state("idle", "fa5s.headset")
 
     def _show_error(self, message: str) -> None:
-        self._set_icon("fa5s.exclamation-triangle", "#f38ba8")
         self.error_occurred.emit(message)
         if not self.isVisible():
             self._center_on_cursor_screen()
             self.show()
+        self._set_icon("fa5s.exclamation-triangle", "#f38ba8")
         QTimer.singleShot(4000, self.hide)
 
     def _on_worker_finished(self) -> None:
@@ -330,18 +336,19 @@ class StatusWindow(QWidget):
         worker.deleteLater()
 
     def _set_state(self, _state: str, icon: str) -> None:
-        color = "#f2f4f8" if self._config.ui.theme == "dark" else "#303446"
+        color = "#f2f4f8" if self._dark else "#303446"
         self._set_icon(icon, color)
 
     def _set_icon(self, icon: str, color: str) -> None:
         self._mode_icon.setPixmap(qta.icon(icon, color=color).pixmap(22, 22))
 
     def _center_on_cursor_screen(self) -> None:
+        self._apply_theme()
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         geometry = screen.availableGeometry()
         self.move(
             geometry.x() + (geometry.width() - self.width()) // 2,
-            geometry.y() + max(24, geometry.height() // 8),
+            geometry.y() + 6,
         )
 
     def shutdown(self) -> None:

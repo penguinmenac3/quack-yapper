@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -10,7 +11,15 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from quack_yapper.config import Config
-from quack_yapper.desktop.status_window import StatusWindow
+from quack_yapper.desktop.status_window import StatusWindow, _is_dark_time
+
+
+class AutomaticThemeTests(unittest.TestCase):
+    def test_uses_light_during_day_and_dark_at_night(self) -> None:
+        self.assertTrue(_is_dark_time(datetime(2026, 1, 1, 8, 59)))
+        self.assertFalse(_is_dark_time(datetime(2026, 1, 1, 9, 0)))
+        self.assertFalse(_is_dark_time(datetime(2026, 1, 1, 16, 59)))
+        self.assertTrue(_is_dark_time(datetime(2026, 1, 1, 17, 0)))
 
 
 class StatusWindowTests(unittest.TestCase):
