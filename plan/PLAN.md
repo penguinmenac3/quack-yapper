@@ -325,7 +325,8 @@ Begin speaking the foreground response before the model has generated the comple
 
 ### Work
 
-- Evaluate local and remote TTS options against time to first audio, voice quality, cancellation, streaming support, platform reliability, and installation weight.
+- Use Piper as the first synthesizer through a persistent localhost subprocess and optional `tts` dependency extra.
+- Download and preload the configured voice at application startup; use `en_US-bryce-medium` as the provisional default.
 - Keep TTS behind a small application-owned interface that consumes an append-only string stream and emits an audio-frame stream.
 - Keep phrase segmentation inside each speech-synthesizer implementation so buffering matches the selected engine.
 - Flush on engine-appropriate natural boundaries or maximum waits.

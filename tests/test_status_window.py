@@ -18,48 +18,36 @@ class StatusWindowTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
 
+    def setUp(self) -> None:
+        self._piper_patcher = patch(
+            "quack_yapper.desktop.status_window.PiperPreloadWorker"
+        )
+        self.piper_preloader = self._piper_patcher.start()
+        self.piper_preloader.return_value.isRunning.return_value = False
+        self.addCleanup(self._piper_patcher.stop)
+
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
-    def test_does_not_take_focus_from_insertion_target(self, _transcriber, _preloader) -> None:
+    def test_is_compact_and_does_not_take_focus(self, _transcriber, _preloader) -> None:
         config = Config()
         config.whisper.device = "cpu"
         window = StatusWindow(config)
 
+        self.assertEqual(window.size().height(), 52)
+        self.assertFalse(hasattr(window, "_transcript"))
         self.assertTrue(window.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
         self.assertTrue(window.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating))
-        window.close()
-
-    @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
-    @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
-    def test_displays_streamed_text_in_expandable_body(self, _transcriber, _preloader) -> None:
-        config = Config()
-        config.whisper.device = "cpu"
-        window = StatusWindow(config)
-
-        window._append_text("hello ")
-        window._append_text("world")
-
-        self.assertEqual(window._transcript.toPlainText(), "hello world")
-        self.assertFalse(window._transcript.isHidden())
-        window.close()
-
-    @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
-    @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
-    def test_grows_for_long_visually_wrapped_transcript(self, _transcriber, _preloader) -> None:
-        config = Config()
-        config.whisper.device = "cpu"
-        window = StatusWindow(config)
-
-        window._append_text("This is a long wrapped sentence " * 80)
-
-        self.assertGreater(window._transcript.height(), 70)
-        self.assertLessEqual(window._transcript.height(), 420)
         window.close()
 
     @patch("quack_yapper.desktop.status_window.DictationWorker")
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
-    def test_waits_for_preload_before_starting_capture(self, _transcriber, preloader, dictation_worker) -> None:
+    def test_waits_for_transcriber_preload_before_capture(
+        self,
+        _transcriber,
+        preloader,
+        dictation_worker,
+    ) -> None:
         config = Config()
         config.whisper.device = "cpu"
         preloader.return_value.isRunning.return_value = True
@@ -75,7 +63,7 @@ class StatusWindowTests(unittest.TestCase):
     @patch("quack_yapper.desktop.status_window.CallWorker")
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
-    def test_starts_call_and_switches_between_user_and_assistant_text(
+    def test_starts_voice_only_call_and_tracks_state(
         self,
         _transcriber,
         preloader,
@@ -87,17 +75,13 @@ class StatusWindowTests(unittest.TestCase):
         window = StatusWindow(config)
 
         window.toggle_call()
-        window._append_user_text("hello")
-        self.assertEqual(window._transcript.toPlainText(), "hello")
         window._on_call_state("thinking")
-        self.assertTrue(window._transcript.isHidden())
-        window._append_assistant_text("hi there")
+        self.assertEqual(window._status.text(), "Thinking")
+        window._on_call_state("speaking")
+        self.assertEqual(window._status.text(), "Speaking")
         window._on_call_state("listening")
 
-        self.assertEqual(window._transcript.toPlainText(), "hi there")
-        self.assertFalse(window._transcript.isHidden())
-        window._append_user_text("next turn")
-        self.assertEqual(window._transcript.toPlainText(), "next turn")
+        self.assertEqual(window._status.text(), "Listening")
         call_worker.return_value.start.assert_called_once_with()
         window.close()
 
@@ -121,12 +105,7 @@ class StatusWindowTests(unittest.TestCase):
     @patch("quack_yapper.desktop.status_window.insert_text")
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
-    def test_streams_dictation_to_cursor_without_repeating_final_text(
-        self,
-        _transcriber,
-        _preloader,
-        insert,
-    ) -> None:
+    def test_streams_dictation_to_cursor(self, _transcriber, _preloader, insert) -> None:
         config = Config()
         config.whisper.device = "cpu"
         window = StatusWindow(config)
@@ -136,7 +115,6 @@ class StatusWindowTests(unittest.TestCase):
         window._on_completed("hello world")
 
         self.assertEqual([item.args[0] for item in insert.call_args_list], ["hello ", "world"])
-        self.assertTrue(window._transcript.isHidden())
         window.close()
 
 

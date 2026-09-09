@@ -90,7 +90,7 @@ class CallController:
                     break
                 if assistant_text:
                     self._conversation.append(ConversationMessage("assistant", assistant_text))
-                    yield AssistantTurnEnd(assistant_text)
+                yield AssistantTurnEnd(assistant_text)
         finally:
             try:
                 await self._turn_source.stop()

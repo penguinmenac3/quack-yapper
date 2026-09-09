@@ -292,7 +292,7 @@ Start conservatively. Tune with measured interruptions and user experience. Keep
 
 ### Text-to-speech engine
 
-Not selected. Evaluate time to first audio, quality, cancellation, streaming, offline operation, platform support, and dependency size during Phase 3 rather than adding one now.
+Piper is the first implementation, run as a separate GPL subprocess behind the replaceable synthesizer interface. Quack Yapper buffers streamed model text into speakable phrases, requests WAV audio from a persistent localhost Piper server, and plays validated PCM through a separate sounddevice player. Piper remains an optional `tts` dependency extra. The configured voice is downloaded and preloaded at application startup; `en_US-bryce-medium` is the provisional default.
 
 ### Echo and automatic barge-in
 

@@ -12,6 +12,7 @@ from quack_yapper.desktop.agent_model_menu import AgentModelMenu
 from quack_yapper.desktop.hotkey import HotkeyBridge, HotkeyListener
 from quack_yapper.desktop.microphone_menu import MicrophoneMenu
 from quack_yapper.desktop.status_window import StatusWindow
+from quack_yapper.desktop.voice_menu import VoiceMenu
 
 
 def _make_tray_icon(state: str = "idle") -> QIcon:
@@ -19,7 +20,7 @@ def _make_tray_icon(state: str = "idle") -> QIcon:
         "listening": "fa5s.microphone",
         "call_listening": "fa5s.headset",
         "thinking": "fa5s.robot",
-        "responding": "fa5s.robot",
+        "speaking": "fa5s.robot",
         "call_ending": "fa5s.phone-slash",
         "preparing": "fa5s.hourglass-half",
         "finalizing": "fa5s.hourglass-half",
@@ -65,6 +66,13 @@ def main() -> None:
     )
     tray_menu.addMenu(agent_model_menu)
     tray_menu.aboutToShow.connect(agent_model_menu.begin_refresh)
+    voice_menu = VoiceMenu(config, overlay.is_busy, tray_menu)
+    voice_menu.selection_failed.connect(
+        lambda message: tray.showMessage("Quack Yapper", message, QSystemTrayIcon.MessageIcon.Warning, 4000)
+    )
+    voice_menu.voice_selected.connect(overlay.preload_voice)
+    tray_menu.addMenu(voice_menu)
+    tray_menu.aboutToShow.connect(voice_menu.begin_refresh)
     tray_menu.addSeparator()
     exit_action = tray_menu.addAction("Exit")
     exit_action.triggered.connect(app.quit)
@@ -79,6 +87,7 @@ def main() -> None:
     app.aboutToQuit.connect(dictation_listener.stop)
     app.aboutToQuit.connect(call_listener.stop)
     app.aboutToQuit.connect(agent_model_menu.shutdown)
+    app.aboutToQuit.connect(voice_menu.shutdown)
     app.aboutToQuit.connect(overlay.shutdown)
 
     signal.signal(signal.SIGINT, lambda *_: app.quit())

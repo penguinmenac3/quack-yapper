@@ -10,9 +10,11 @@ from quack_yapper.config import (
     AgentConfig,
     AudioConfig,
     Config,
+    TTSConfig,
     WhisperConfig,
     save_agent_config,
     save_speech_config,
+    save_tts_config,
 )
 
 
@@ -23,6 +25,7 @@ class HotkeyConfigTests(unittest.TestCase):
         self.assertEqual(config.hotkeys.toggle_recording, "ctrl+shift+z")
         self.assertEqual(config.hotkeys.toggle_call, "ctrl+shift+a")
         self.assertEqual(config.agent.model, "")
+        self.assertEqual(config.tts.voice, "en_US-bryce-medium")
 
 
 class SaveAgentConfigTests(unittest.TestCase):
@@ -41,6 +44,19 @@ class SaveAgentConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             with self.assertRaisesRegex(ValueError, "single-line"):
                 save_agent_config(AgentConfig("model\ninjected"), Path(temp_dir) / "config.toml")
+
+
+class SaveTTSConfigTests(unittest.TestCase):
+    def test_updates_only_voice(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "config.toml"
+            path.write_text('[audio]\ninput_device = "Webcam"\n', encoding="utf-8")
+
+            save_tts_config(TTSConfig("de_DE-test-medium"), path)
+            parsed = tomllib.loads(path.read_text(encoding="utf-8"))
+
+            self.assertEqual(parsed["tts"]["voice"], "de_DE-test-medium")
+            self.assertEqual(parsed["audio"]["input_device"], "Webcam")
 
 
 class SaveSetupTests(unittest.TestCase):

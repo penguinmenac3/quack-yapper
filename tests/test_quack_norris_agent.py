@@ -32,6 +32,9 @@ class QuackNorrisConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chunks, ["Hello ", "there"])
         self.assertEqual([message.role for message in calls[0]["chat_history"]], ["user", "assistant", "user"])
         self.assertEqual(calls[0]["tools"], [])
+        self.assertIn("Always respond in English", calls[0]["system_prompt"])
+        self.assertIn("automatic speech transcript", calls[0]["system_prompt"])
+        self.assertIn("clarifying question", calls[0]["system_prompt"])
         self.assertFalse(await calls[0]["on_permission_request"](object()))
 
     async def test_maps_provider_error_to_safe_adapter_error(self) -> None:

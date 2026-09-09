@@ -256,6 +256,8 @@ Agent tokens
 
 Each speech-synthesizer implementation owns its phrase segmentation because useful buffering and boundaries depend on the engine. It consumes append-only text while generation continues and emits audio frames as soon as it has speakable output. Playback remains a separate replaceable component. A later phrase can be synthesized while an earlier phrase is playing.
 
+The first implementation uses a persistent Piper subprocess with a preloaded selectable voice. The application communicates with Piper over localhost, validates returned WAV audio, and streams PCM through a separate cancellable player.
+
 When the user interrupts:
 
 ```text

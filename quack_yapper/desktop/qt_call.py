@@ -8,20 +8,58 @@ from threading import Lock
 from PySide6.QtCore import QThread, Signal
 
 from quack_yapper.agents.quack_norris import QuackNorrisConversationAgent
-from quack_yapper.call import AssistantText, AssistantTurnEnd, CallController, UserText, UserTurnEnd
+from quack_yapper.call import AssistantText, AssistantTurnEnd, CallController, UserTurnEnd
 from quack_yapper.composition import configured_call
 from quack_yapper.config import Config
 from quack_yapper.conversation import ConversationStore
 from quack_yapper.interfaces import ConversationAgent
+from quack_yapper.speech.cues import ThinkingSound
+from quack_yapper.speech.output import SpeechOutput
+from quack_yapper.speech.piper import PiperError, PiperServer, PiperSettings, PiperSpeechSynthesizer
+from quack_yapper.speech.player import SoundDeviceAudioPlayer
 from quack_yapper.speech.transcriber import FasterWhisperStreamingTranscriber
 
 logger = logging.getLogger(__name__)
 
 
+def _piper_speech_output(voice: str, server: PiperServer | None = None) -> SpeechOutput:
+    return SpeechOutput(
+        PiperSpeechSynthesizer(PiperSettings(voice), server=server),
+        SoundDeviceAudioPlayer(),
+    )
+
+
+class PiperPreloadWorker(QThread):
+    preload_failed = Signal(str)
+
+    def __init__(
+        self,
+        server: PiperServer,
+        previous_servers: tuple[PiperServer, ...] = (),
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._server = server
+        self._previous_servers = previous_servers
+        self.succeeded = False
+
+    def run(self) -> None:
+        async def prepare() -> None:
+            await self._server.start()
+            await asyncio.gather(*(server.stop() for server in self._previous_servers))
+
+        try:
+            asyncio.run(prepare())
+            self.succeeded = True
+        except PiperError as exc:
+            self.preload_failed.emit(str(exc))
+        except Exception:
+            logger.warning("Piper preload failed")
+            self.preload_failed.emit("Piper voice preload failed")
+
+
 class CallWorker(QThread):
     state_changed = Signal(str)
-    user_text_received = Signal(str)
-    assistant_text_received = Signal(str)
     level_received = Signal(float)
     call_completed = Signal()
     call_failed = Signal(str)
@@ -32,6 +70,8 @@ class CallWorker(QThread):
         transcriber: FasterWhisperStreamingTranscriber,
         conversation: ConversationStore,
         agent_factory: Callable[[str | None], ConversationAgent] = QuackNorrisConversationAgent.from_global_config,
+        speech_factory: Callable[[str], SpeechOutput] = _piper_speech_output,
+        thinking_sound_factory: Callable[[], ThinkingSound] = ThinkingSound,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -39,8 +79,11 @@ class CallWorker(QThread):
         self._transcriber = transcriber
         self._conversation = conversation
         self._agent_factory = agent_factory
+        self._speech_factory = speech_factory
+        self._thinking_sound = thinking_sound_factory()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._controller: CallController | None = None
+        self._speech: SpeechOutput | None = None
         self._stop_requested = False
         self._lock = Lock()
 
@@ -50,7 +93,16 @@ class CallWorker(QThread):
             loop = self._loop
             controller = self._controller
         if loop is not None and controller is not None and loop.is_running():
-            asyncio.run_coroutine_threadsafe(controller.stop(), loop)
+            asyncio.run_coroutine_threadsafe(self._stop_call(), loop)
+
+    async def _stop_call(self) -> None:
+        try:
+            await self._thinking_sound.stop()
+            if self._speech is not None:
+                await self._speech.stop()
+        finally:
+            if self._controller is not None:
+                await self._controller.stop()
 
     def run(self) -> None:
         loop = asyncio.new_event_loop()
@@ -59,10 +111,20 @@ class CallWorker(QThread):
             self._loop = loop
         try:
             loop.run_until_complete(self._run_call())
+        except PiperError as exc:
+            logger.warning("Piper TTS failed")
+            self.call_failed.emit(str(exc))
         except Exception:
             logger.exception("Voice call failed")
             self.call_failed.emit("Call failed. Check the Quack Norris model configuration.")
         finally:
+            loop.run_until_complete(self._thinking_sound.stop())
+            if self._speech is not None:
+                try:
+                    loop.run_until_complete(self._speech.close())
+                except Exception:
+                    logger.warning("Closing speech output failed")
+                self._speech = None
             loop.run_until_complete(loop.shutdown_asyncgens())
             with self._lock:
                 self._controller = None
@@ -74,6 +136,8 @@ class CallWorker(QThread):
             if self._stop_requested:
                 self.call_completed.emit()
                 return
+        self._speech = self._speech_factory(self._config.tts.voice)
+        await self._speech.preload()
         controller = configured_call(
             self._config,
             self._transcriber,
@@ -85,13 +149,15 @@ class CallWorker(QThread):
             self._controller = controller
         self.state_changed.emit("listening")
         async for event in controller.run():
-            if isinstance(event, UserText):
-                self.user_text_received.emit(event.text)
-            elif isinstance(event, UserTurnEnd):
+            if isinstance(event, UserTurnEnd):
                 self.state_changed.emit("thinking")
+                await self._thinking_sound.start()
             elif isinstance(event, AssistantText):
-                self.state_changed.emit("responding")
-                self.assistant_text_received.emit(event.text)
+                await self._thinking_sound.stop()
+                self.state_changed.emit("speaking")
+                await self._speech.append(event.text)
             elif isinstance(event, AssistantTurnEnd):
+                await self._thinking_sound.stop()
+                await self._speech.finish_response()
                 self.state_changed.emit("listening")
         self.call_completed.emit()

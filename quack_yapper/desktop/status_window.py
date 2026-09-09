@@ -1,29 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import qtawesome as qta
-from PySide6.QtCore import QPoint, QRect, QSize, QTimer, Signal, Qt
-from PySide6.QtGui import QCursor, QGuiApplication, QTextCursor
-from PySide6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPlainTextEdit,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QPoint, QTimer, Signal, Qt
+from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from quack_yapper.config import Config
 from quack_yapper.conversation import ConversationStore
 from quack_yapper.desktop.insert import insert_text
-from quack_yapper.desktop.qt_call import CallWorker
+from quack_yapper.desktop.qt_call import CallWorker, PiperPreloadWorker, _piper_speech_output
 from quack_yapper.desktop.qt_dictation import DictationWorker, TranscriberPreloadWorker
 from quack_yapper.desktop.waveform import WaveformWidget
+from quack_yapper.speech.piper import PiperServer, PiperSettings
 from quack_yapper.speech.transcriber import FasterWhisperSettings, FasterWhisperStreamingTranscriber
 
-_MAX_TRANSCRIPT_HEIGHT = 420
 _SPEECH_LEVEL = 0.03
 _SILENCE_DELAY_MS = 400
 
@@ -39,12 +32,11 @@ class StatusWindow(QWidget):
         self._worker: DictationWorker | None = None
         self._call_worker: CallWorker | None = None
         self._conversation = ConversationStore()
+        self._piper_servers: dict[str, PiperServer] = {}
+        self._piper_preloaders: dict[str, PiperPreloadWorker] = {}
         self._drag_pos: QPoint | None = None
         self._pending_mode: str | None = None
-        self._display_role: str | None = None
         self._dictation_insert_failed = False
-        self._body_expanded = False
-        self._transcript_capped = False
         self._transcriber: FasterWhisperStreamingTranscriber | None = None
         if config.whisper.device in {"cpu", "cuda"}:
             self._transcriber = FasterWhisperStreamingTranscriber(
@@ -61,6 +53,7 @@ class StatusWindow(QWidget):
             self._preloader = TranscriberPreloadWorker(self._transcriber, self)
             self._preloader.finished.connect(self._on_preload_finished)
             self._preloader.start()
+        self.preload_voice(config.tts.voice)
 
     def _build_ui(self) -> None:
         dark = self._config.ui.theme == "dark"
@@ -73,52 +66,28 @@ class StatusWindow(QWidget):
         self._wave_active_color = accent
         self._wave_silent_color = muted
 
-        self.setFixedWidth(360)
+        self.setFixedSize(360, 52)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
 
-        self._card = QFrame(self)
-        self._card.setObjectName("statusCard")
-        card_layout = QVBoxLayout(self._card)
-        card_layout.setContentsMargins(0, 0, 0, 0)
-        card_layout.setSpacing(0)
-        root.addWidget(self._card)
-
-        header = QWidget(self._card)
-        header.setFixedHeight(52)
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(10, 6, 8, 6)
-        header_layout.setSpacing(8)
+        card = QFrame(self)
+        card.setObjectName("statusCard")
+        root.addWidget(card)
+        header = QHBoxLayout(card)
+        header.setContentsMargins(10, 6, 10, 6)
+        header.setSpacing(8)
 
         self._mode_icon = QLabel()
         self._mode_icon.setFixedSize(24, 24)
-        header_layout.addWidget(self._mode_icon)
-
+        header.addWidget(self._mode_icon)
         self._status = QLabel("Ready")
-        self._status.setMinimumWidth(78)
-        header_layout.addWidget(self._status)
-
+        self._status.setMinimumWidth(90)
+        header.addWidget(self._status)
         self._waveform = WaveformWidget()
         self._waveform.setFixedHeight(34)
-        self._waveform.setMinimumWidth(150)
+        self._waveform.setMinimumWidth(190)
         self._waveform.set_colors(background, muted)
-        header_layout.addWidget(self._waveform, stretch=1)
-
-        self._toggle = QPushButton()
-        self._toggle.setIcon(qta.icon("fa5s.chevron-down", color=muted))
-        self._toggle.setIconSize(QSize(12, 12))
-        self._toggle.setFixedSize(24, 24)
-        self._toggle.clicked.connect(self._toggle_body)
-        header_layout.addWidget(self._toggle)
-        card_layout.addWidget(header)
-
-        self._transcript = QPlainTextEdit(self._card)
-        self._transcript.setReadOnly(True)
-        self._transcript.setFrameShape(QFrame.Shape.NoFrame)
-        self._transcript.setPlaceholderText("Listening…")
-        self._transcript.hide()
-        card_layout.addWidget(self._transcript)
+        header.addWidget(self._waveform, stretch=1)
 
         self.setStyleSheet(
             f"""
@@ -127,26 +96,14 @@ class StatusWindow(QWidget):
                 border: 1px solid {border};
                 border-radius: 22px;
             }}
-            QLabel, QPlainTextEdit {{
+            QLabel {{
                 color: {text};
                 font-family: "Segoe UI", "Inter", sans-serif;
                 font-size: 14px;
             }}
-            QPlainTextEdit {{
-                background: transparent;
-                padding: 8px 12px 12px 12px;
-                border-top: 1px solid {border};
-            }}
-            QPushButton {{
-                background: transparent;
-                border: none;
-                border-radius: 6px;
-            }}
-            QPushButton:hover {{ background: {border}; }}
             """
         )
         self._set_icon("fa5s.microphone", muted)
-        self.setFixedHeight(52)
 
     def _apply_window_flags(self) -> None:
         self.setWindowFlags(
@@ -188,7 +145,7 @@ class StatusWindow(QWidget):
             self._show_silence()
             self._worker.request_stop()
             return
-        if not self._ensure_transcriber("dictation"):
+        if not self._ensure_ready("dictation"):
             return
         self._start_dictation()
 
@@ -204,15 +161,19 @@ class StatusWindow(QWidget):
             self._show_silence()
             self._call_worker.request_stop()
             return
-        if not self._ensure_transcriber("call"):
+        if not self._ensure_ready("call"):
             return
         self._start_call()
 
-    def _ensure_transcriber(self, mode: str) -> bool:
+    def _ensure_ready(self, mode: str) -> bool:
         if self._transcriber is None:
             self._show_error("Run quack-yapper setup first")
             return False
-        if self._preloader is not None and self._preloader.isRunning():
+        if mode == "call" and self._config.tts.voice not in self._piper_servers:
+            self.preload_voice(self._config.tts.voice)
+        voice_preloader = self._piper_preloaders.get(self._config.tts.voice)
+        preparing_voice = mode == "call" and voice_preloader is not None and voice_preloader.isRunning()
+        if (self._preloader is not None and self._preloader.isRunning()) or preparing_voice:
             self._pending_mode = mode
             self._center_on_cursor_screen()
             icon = "fa5s.headset" if mode == "call" else "fa5s.hourglass-half"
@@ -228,7 +189,12 @@ class StatusWindow(QWidget):
         self._set_state("idle", "Ready", "fa5s.microphone")
 
     def _on_preload_finished(self) -> None:
+        self._resume_pending_mode()
+
+    def _resume_pending_mode(self) -> None:
         pending_mode = self._pending_mode
+        if pending_mode is None or not self._ensure_ready(pending_mode):
+            return
         self._pending_mode = None
         if pending_mode == "dictation":
             self._start_dictation()
@@ -236,7 +202,6 @@ class StatusWindow(QWidget):
             self._start_call()
 
     def _start_dictation(self) -> None:
-        self._reset_transcript()
         self._dictation_insert_failed = False
         self._center_on_cursor_screen()
         self._set_state("listening", "Listening", "fa5s.microphone")
@@ -252,71 +217,62 @@ class StatusWindow(QWidget):
         self._worker = worker
         worker.start()
 
+    def preload_voice(self, voice: str) -> None:
+        if voice in self._piper_servers:
+            return
+        server = PiperServer(PiperSettings(voice))
+        previous_servers = tuple(self._piper_servers.values())
+        worker = PiperPreloadWorker(server, previous_servers, parent=self)
+        worker.preload_failed.connect(
+            lambda message, selected=voice: self._on_voice_preload_failed(selected, message)
+        )
+        worker.finished.connect(lambda selected=voice: self._on_voice_preload_finished(selected))
+        self._piper_servers[voice] = server
+        self._piper_preloaders[voice] = worker
+        worker.start()
+
+    def _on_voice_preload_failed(self, voice: str, message: str) -> None:
+        if self._pending_mode == "call" and self._config.tts.voice == voice:
+            self._pending_mode = None
+            self._show_error(message)
+
+    def _on_voice_preload_finished(self, voice: str) -> None:
+        worker = self._piper_preloaders.pop(voice, None)
+        if worker is None:
+            return
+        if voice != self._config.tts.voice:
+            server = self._piper_servers.pop(voice, None)
+            if worker.succeeded and server is not None:
+                asyncio.run(server.stop())
+        elif worker.succeeded:
+            selected_server = self._piper_servers[voice]
+            self._piper_servers = {voice: selected_server}
+        else:
+            self._piper_servers.pop(voice, None)
+        worker.deleteLater()
+        self._resume_pending_mode()
+
     def _start_call(self) -> None:
-        self._reset_transcript()
         self._center_on_cursor_screen()
         self._set_state("call_listening", "Listening", "fa5s.headset")
         self._show_silence()
         self.show()
         self.raise_()
-        worker = CallWorker(self._config, self._transcriber, self._conversation, parent=self)
+        server = self._piper_servers[self._config.tts.voice]
+        worker = CallWorker(
+            self._config,
+            self._transcriber,
+            self._conversation,
+            speech_factory=lambda voice: _piper_speech_output(voice, server),
+            parent=self,
+        )
         worker.state_changed.connect(self._on_call_state)
-        worker.user_text_received.connect(self._append_user_text)
-        worker.assistant_text_received.connect(self._append_assistant_text)
         worker.level_received.connect(self._on_level)
         worker.call_completed.connect(self._on_call_completed)
         worker.call_failed.connect(self._show_error)
         worker.finished.connect(self._on_worker_finished)
         self._call_worker = worker
         worker.start()
-
-    def _reset_transcript(self) -> None:
-        self._transcript.clear()
-        self._display_role = None
-        self._body_expanded = False
-        self._transcript_capped = False
-        self._set_body_visible(False)
-
-    def _insert_dictation_text(self, text: str) -> None:
-        try:
-            insert_text(text)
-        except Exception:
-            logger.exception("Streaming text insertion failed")
-            self._dictation_insert_failed = True
-            self._show_error("Could not insert dictated text")
-            if self._worker is not None:
-                self._worker.request_stop()
-
-    def _on_call_state(self, state: str) -> None:
-        if state == "listening":
-            if self._display_role != "assistant":
-                self._body_expanded = False
-                self._set_body_visible(False)
-            self._set_state("call_listening", "Listening", "fa5s.headset")
-        elif state == "thinking":
-            self._body_expanded = False
-            self._set_body_visible(False)
-            self._set_state("thinking", "Thinking", "fa5s.robot")
-            self._show_silence()
-        elif state == "responding":
-            self._set_state("responding", "Responding", "fa5s.robot")
-
-    def _append_user_text(self, text: str) -> None:
-        self._append_role_text("user", text)
-
-    def _append_assistant_text(self, text: str) -> None:
-        self._append_role_text("assistant", text)
-
-    def _append_role_text(self, role: str, text: str) -> None:
-        if self._display_role != role:
-            self._transcript.clear()
-            self._transcript_capped = False
-            self._display_role = role
-        self._append_text(text)
-
-    def _on_call_completed(self) -> None:
-        self.hide()
-        self._set_state("idle", "Ready", "fa5s.microphone")
 
     def _on_level(self, level: float) -> None:
         self._waveform.update_amplitude(level)
@@ -330,14 +286,28 @@ class StatusWindow(QWidget):
         self._waveform.set_colors(self._wave_background, self._wave_silent_color)
         self._waveform.set_animation_running(False)
 
-    def _append_text(self, text: str) -> None:
-        cursor = self._transcript.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(text)
-        self._transcript.setTextCursor(cursor)
-        self._body_expanded = True
-        self._set_body_visible(True)
-        self._resize_transcript()
+    def _insert_dictation_text(self, text: str) -> None:
+        try:
+            insert_text(text)
+        except Exception:
+            logger.exception("Streaming text insertion failed")
+            self._dictation_insert_failed = True
+            self._show_error("Could not insert dictated text")
+            if self._worker is not None:
+                self._worker.request_stop()
+
+    def _on_call_state(self, state: str) -> None:
+        if state == "listening":
+            self._set_state("call_listening", "Listening", "fa5s.headset")
+        elif state == "thinking":
+            self._set_state("thinking", "Thinking", "fa5s.robot")
+            self._show_silence()
+        elif state == "speaking":
+            self._set_state("speaking", "Speaking", "fa5s.robot")
+
+    def _on_call_completed(self) -> None:
+        self.hide()
+        self._set_state("idle", "Ready", "fa5s.microphone")
 
     def _on_completed(self, _transcript: str) -> None:
         if self._dictation_insert_failed:
@@ -361,31 +331,6 @@ class StatusWindow(QWidget):
         if worker is self._call_worker:
             self._call_worker = None
         worker.deleteLater()
-
-    def _toggle_body(self) -> None:
-        self._body_expanded = not self._body_expanded
-        self._set_body_visible(self._body_expanded)
-
-    def _set_body_visible(self, visible: bool) -> None:
-        self._transcript.setVisible(visible)
-        icon = "fa5s.chevron-up" if visible else "fa5s.chevron-down"
-        color = "#b4bbc6" if self._config.ui.theme == "dark" else "#6c6f85"
-        self._toggle.setIcon(qta.icon(icon, color=color))
-        self.setFixedHeight(52 + (self._transcript.height() if visible else 0))
-
-    def _resize_transcript(self) -> None:
-        if self._transcript_capped:
-            return
-        bounds = self._transcript.fontMetrics().boundingRect(
-            QRect(0, 0, max(1, self._transcript.viewport().width() - 24), _MAX_TRANSCRIPT_HEIGHT),
-            Qt.TextFlag.TextWordWrap,
-            self._transcript.toPlainText(),
-        )
-        height = min(_MAX_TRANSCRIPT_HEIGHT, max(70, bounds.height() + 24))
-        self._transcript_capped = height == _MAX_TRANSCRIPT_HEIGHT
-        self._transcript.setFixedHeight(height)
-        if self._transcript.isVisible():
-            self.setFixedHeight(52 + height)
 
     def _set_state(self, state: str, label: str, icon: str) -> None:
         color = "#f2f4f8" if self._config.ui.theme == "dark" else "#303446"
@@ -413,6 +358,14 @@ class StatusWindow(QWidget):
             self._call_worker.wait()
         if self._preloader is not None and self._preloader.isRunning():
             self._preloader.wait()
+        for worker in self._piper_preloaders.values():
+            if worker.isRunning():
+                worker.wait()
+        if self._piper_servers:
+            asyncio.run(self._stop_piper_servers())
+
+    async def _stop_piper_servers(self) -> None:
+        await asyncio.gather(*(server.stop() for server in self._piper_servers.values()))
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:

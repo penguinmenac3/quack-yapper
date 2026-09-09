@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 CONFIG_DIR = Path.home() / ".config" / "quack-yapper"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 MODELS_DIR = CONFIG_DIR / "models"
+TTS_VOICES_DIR = CONFIG_DIR / "voices"
 _SAFE_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 _DEFAULT_CONFIG_TOML = """\
@@ -30,6 +31,9 @@ input_device = ""  # empty = system default; set to device name to persist selec
 
 [agent]
 model = ""  # empty = Quack Norris default
+
+[tts]
+voice = "en_US-bryce-medium"
 
 [whisper]
 model = "base"   # tiny, base, small, large-v3-turbo, large-v3
@@ -65,12 +69,18 @@ class AgentConfig:
 
 
 @dataclass
+class TTSConfig:
+    voice: str = "en_US-bryce-medium"
+
+
+@dataclass
 class Config:
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
     whisper: WhisperConfig = field(default_factory=WhisperConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
+    tts: TTSConfig = field(default_factory=TTSConfig)
 
 
 def _ensure_defaults() -> None:
@@ -88,6 +98,7 @@ def load() -> Config:
     ui_raw = raw.get("ui", {})
     audio_raw = raw.get("audio", {})
     agent_raw = raw.get("agent", {})
+    tts_raw = raw.get("tts", {})
     return Config(
         hotkeys=HotkeyConfig(
             toggle_recording=hotkeys_raw.get("toggle_recording", "ctrl+shift+z"),
@@ -105,6 +116,9 @@ def load() -> Config:
         ),
         agent=AgentConfig(
             model=agent_raw.get("model", ""),
+        ),
+        tts=TTSConfig(
+            voice=tts_raw.get("voice", "en_US-bryce-medium"),
         ),
     )
 
@@ -141,6 +155,17 @@ def save_agent_config(agent: AgentConfig, path: Path = CONFIG_FILE) -> None:
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
     lines = existing.splitlines()
     _replace_section(lines, "agent", [f"model = {json.dumps(agent.model, ensure_ascii=False)}"])
+    _write_config(path, lines)
+
+
+def save_tts_config(tts: TTSConfig, path: Path = CONFIG_FILE) -> None:
+    if not _SAFE_MODEL_NAME.fullmatch(tts.voice):
+        raise ValueError("voice must be a safe voice name")
+    if path == CONFIG_FILE:
+        _ensure_defaults()
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    lines = existing.splitlines()
+    _replace_section(lines, "tts", [f'voice = "{tts.voice}"'])
     _write_config(path, lines)
 
 

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from quack_yapper.call import AssistantText, AssistantTurnEnd, UserText, UserTurnEnd
 from quack_yapper.config import Config
-from quack_yapper.desktop.qt_call import CallWorker
+from quack_yapper.desktop.qt_call import CallWorker, PiperPreloadWorker
 
 
 class _Controller:
@@ -19,6 +19,21 @@ class _Controller:
         pass
 
 
+class PiperPreloadWorkerTests(unittest.TestCase):
+    def test_preloads_new_server_before_stopping_previous_server(self) -> None:
+        server = Mock()
+        server.start = AsyncMock()
+        previous = Mock()
+        previous.stop = AsyncMock()
+        worker = PiperPreloadWorker(server, (previous,))
+
+        worker.run()
+
+        server.start.assert_awaited_once_with()
+        previous.stop.assert_awaited_once_with()
+        self.assertTrue(worker.succeeded)
+
+
 class CallWorkerTests(unittest.IsolatedAsyncioTestCase):
     @patch("quack_yapper.desktop.qt_call.configured_call", return_value=_Controller())
     async def test_bridges_call_events_to_qt_signals(self, compose) -> None:
@@ -26,24 +41,42 @@ class CallWorkerTests(unittest.IsolatedAsyncioTestCase):
         config = Config()
         config.agent.model = "preferred/model"
         agent_factory = Mock(return_value=agent)
-        worker = CallWorker(config, object(), object(), agent_factory=agent_factory)
+        speech = Mock()
+        speech.preload = AsyncMock()
+        speech.append = AsyncMock()
+        speech.finish_response = AsyncMock()
+        speech_factory = Mock(return_value=speech)
+        thinking_sound = Mock()
+        thinking_sound.start = AsyncMock()
+        thinking_sound.stop = AsyncMock()
+        worker = CallWorker(
+            config,
+            object(),
+            object(),
+            agent_factory=agent_factory,
+            speech_factory=speech_factory,
+            thinking_sound_factory=lambda: thinking_sound,
+        )
         states = []
-        user_text = []
-        assistant_text = []
         completed = []
         worker.state_changed.connect(states.append)
-        worker.user_text_received.connect(user_text.append)
-        worker.assistant_text_received.connect(assistant_text.append)
         worker.call_completed.connect(lambda: completed.append(True))
 
         await worker._run_call()
 
-        self.assertEqual(states, ["listening", "thinking", "responding", "listening"])
-        self.assertEqual(user_text, ["hello"])
-        self.assertEqual(assistant_text, ["hi"])
+        self.assertEqual(
+            states,
+            ["listening", "thinking", "speaking", "listening"],
+        )
         self.assertEqual(completed, [True])
         self.assertIs(compose.call_args.args[2], agent)
         agent_factory.assert_called_once_with("preferred/model")
+        speech_factory.assert_called_once_with("en_US-bryce-medium")
+        speech.preload.assert_awaited_once_with()
+        speech.append.assert_awaited_once_with("hi")
+        speech.finish_response.assert_awaited_once_with()
+        thinking_sound.start.assert_awaited_once_with()
+        self.assertGreaterEqual(thinking_sound.stop.await_count, 1)
 
     async def test_honors_stop_requested_before_agent_setup(self) -> None:
         agent_factory = Mock()
