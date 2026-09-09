@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from quack_norris.core import ErrorOutput, TextOutput
 
@@ -44,6 +45,14 @@ class QuackNorrisConversationAgentTests(unittest.IsolatedAsyncioTestCase):
             _ = [event async for event in adapter.respond((ConversationMessage("user", "Hi"),))]
 
     @patch("quack_yapper.agents.quack_norris.LLM")
+    def test_prefers_quack_yapper_model_over_default(self, llm) -> None:
+        llm.default_model.return_value = "default/model"
+
+        adapter = QuackNorrisConversationAgent.from_global_config("preferred/model")
+
+        self.assertEqual(adapter._model, "preferred/model")
+
+    @patch("quack_yapper.agents.quack_norris.LLM")
     def test_loads_default_model_from_quack_norris_config(self, llm) -> None:
         llm.default_model.return_value = "ollama/test"
 
@@ -51,6 +60,48 @@ class QuackNorrisConversationAgentTests(unittest.IsolatedAsyncioTestCase):
 
         llm.setup.assert_called_once_with()
         self.assertEqual(adapter._model, "ollama/test")
+
+    @patch("quack_yapper.agents.quack_norris.LLM")
+    async def test_discovers_dynamic_models(self, llm) -> None:
+        llm.default_model.return_value = "default/model"
+        llm.available_models.return_value = ["default/model", "static/model"]
+        llm.refresh_available_models = AsyncMock(
+            return_value=["default/model", "ollama/qwen3:14b", "ollama/qwen3-embedding:0.6b"]
+        )
+
+        options = await QuackNorrisConversationAgent.discover_model_options()
+
+        self.assertEqual(
+            options,
+            ("default/model", ["default/model", "ollama/qwen3:14b", "static/model"]),
+        )
+        llm.refresh_available_models.assert_awaited_once_with(force=True)
+
+    @patch("quack_yapper.agents.quack_norris.LLM")
+    async def test_retries_missing_dynamic_provider_once(self, llm) -> None:
+        llm.default_model.return_value = "default/model"
+        llm.configs.return_value = [SimpleNamespace(group="ollama", models=None)]
+        llm.refresh_available_models = AsyncMock(
+            side_effect=[
+                ["default/model"],
+                ["default/model", "ollama/qwen3:14b"],
+            ]
+        )
+
+        options = await QuackNorrisConversationAgent.discover_model_options()
+
+        self.assertEqual(options, ("default/model", ["default/model", "ollama/qwen3:14b"]))
+        self.assertEqual(llm.refresh_available_models.await_count, 2)
+
+    @patch("quack_yapper.agents.quack_norris.LLM")
+    def test_lists_configured_models_and_default(self, llm) -> None:
+        llm.default_model.return_value = "default/model"
+        llm.available_models.return_value = ["a/model", "default/model"]
+
+        options = QuackNorrisConversationAgent.model_options()
+
+        self.assertEqual(options, ("default/model", ["a/model", "default/model"]))
+        llm.setup.assert_called_once_with()
 
 
 if __name__ == "__main__":

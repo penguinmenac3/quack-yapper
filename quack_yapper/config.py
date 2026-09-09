@@ -28,6 +28,9 @@ theme = "dark"  # dark | light
 [audio]
 input_device = ""  # empty = system default; set to device name to persist selection
 
+[agent]
+model = ""  # empty = Quack Norris default
+
 [whisper]
 model = "base"   # tiny, base, small, large-v3-turbo, large-v3
 device = "auto"  # setup replaces auto with cpu or cuda
@@ -57,11 +60,17 @@ class AudioConfig:
 
 
 @dataclass
+class AgentConfig:
+    model: str = ""  # empty = Quack Norris default
+
+
+@dataclass
 class Config:
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
     whisper: WhisperConfig = field(default_factory=WhisperConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
+    agent: AgentConfig = field(default_factory=AgentConfig)
 
 
 def _ensure_defaults() -> None:
@@ -78,6 +87,7 @@ def load() -> Config:
     whisper_raw = raw.get("whisper", {})
     ui_raw = raw.get("ui", {})
     audio_raw = raw.get("audio", {})
+    agent_raw = raw.get("agent", {})
     return Config(
         hotkeys=HotkeyConfig(
             toggle_recording=hotkeys_raw.get("toggle_recording", "ctrl+shift+z"),
@@ -92,6 +102,9 @@ def load() -> Config:
         ),
         audio=AudioConfig(
             input_device=audio_raw.get("input_device", ""),
+        ),
+        agent=AgentConfig(
+            model=agent_raw.get("model", ""),
         ),
     )
 
@@ -113,6 +126,25 @@ def save_speech_config(audio: AudioConfig, whisper: WhisperConfig, path: Path = 
         "whisper",
         [f'model = "{whisper.model}"', f'device = "{whisper.device}"'],
     )
+    _write_config(path, lines)
+
+
+def save_agent_config(agent: AgentConfig, path: Path = CONFIG_FILE) -> None:
+    if (
+        not isinstance(agent.model, str)
+        or len(agent.model) > 256
+        or any(ord(character) < 32 for character in agent.model)
+    ):
+        raise ValueError("agent model must be a short single-line string")
+    if path == CONFIG_FILE:
+        _ensure_defaults()
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    lines = existing.splitlines()
+    _replace_section(lines, "agent", [f"model = {json.dumps(agent.model, ensure_ascii=False)}"])
+    _write_config(path, lines)
+
+
+def _write_config(path: Path, lines: list[str]) -> None:
     content = "\n".join(lines) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None

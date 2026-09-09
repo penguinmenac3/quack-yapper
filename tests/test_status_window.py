@@ -55,9 +55,38 @@ class StatusWindowTests(unittest.TestCase):
 
         window.toggle_dictation()
 
-        self.assertTrue(window._start_pending)
+        self.assertEqual(window._pending_mode, "dictation")
         self.assertEqual(window._status.text(), "Preparing")
         dictation_worker.assert_not_called()
+        window.close()
+
+    @patch("quack_yapper.desktop.status_window.CallWorker")
+    @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
+    @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
+    def test_starts_call_and_switches_between_user_and_assistant_text(
+        self,
+        _transcriber,
+        preloader,
+        call_worker,
+    ) -> None:
+        config = Config()
+        config.whisper.device = "cpu"
+        preloader.return_value.isRunning.return_value = False
+        window = StatusWindow(config)
+
+        window.toggle_call()
+        window._append_user_text("hello")
+        self.assertEqual(window._transcript.toPlainText(), "hello")
+        window._on_call_state("thinking")
+        self.assertTrue(window._transcript.isHidden())
+        window._append_assistant_text("hi there")
+        window._on_call_state("listening")
+
+        self.assertEqual(window._transcript.toPlainText(), "hi there")
+        self.assertFalse(window._transcript.isHidden())
+        window._append_user_text("next turn")
+        self.assertEqual(window._transcript.toPlainText(), "next turn")
+        call_worker.return_value.start.assert_called_once_with()
         window.close()
 
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")

@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from quack_yapper.composition import SetupRequiredError, configured_dictation
+from quack_yapper.composition import SetupRequiredError, configured_call, configured_dictation
 from quack_yapper.config import Config
 from quack_yapper.speech.transcriber import FasterWhisperSettings
 
@@ -37,6 +37,29 @@ class ConfiguredDictationTests(unittest.TestCase):
         source_type.assert_called_once_with(device=7, level_callback=None)
         transcriber_type.assert_called_once_with(FasterWhisperSettings(model="small", device="cuda"))
         controller_type.assert_called_once_with(source_type.return_value, transcriber_type.return_value)
+        self.assertIs(controller, controller_type.return_value)
+
+    @patch("quack_yapper.composition.CallController")
+    @patch("quack_yapper.composition.EndpointedUserTurnSource")
+    @patch("quack_yapper.composition.SoundDeviceAudioSource")
+    @patch("quack_yapper.composition.device_name_to_index", return_value=7)
+    def test_composes_configured_call(self, _resolve, source_type, turns_type, controller_type) -> None:
+        config = Config()
+        config.audio.input_device = "Headset"
+        config.whisper.device = "cuda"
+        transcriber = object()
+        agent = object()
+        conversation = object()
+        levels = []
+
+        controller = configured_call(config, transcriber, agent, conversation, levels.append)
+
+        source_factory = turns_type.call_args.args[0]
+        callback = lambda level: None
+        self.assertIs(source_factory(callback), source_type.return_value)
+        source_type.assert_called_once_with(device=7, level_callback=callback)
+        turns_type.assert_called_once_with(source_factory, transcriber, level_callback=levels.append)
+        controller_type.assert_called_once_with(turns_type.return_value, agent, conversation)
         self.assertIs(controller, controller_type.return_value)
 
 

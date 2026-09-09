@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (
 )
 
 from quack_yapper.config import Config
+from quack_yapper.conversation import ConversationStore
 from quack_yapper.desktop.insert import insert_text
+from quack_yapper.desktop.qt_call import CallWorker
 from quack_yapper.desktop.qt_dictation import DictationWorker, TranscriberPreloadWorker
 from quack_yapper.desktop.waveform import WaveformWidget
 from quack_yapper.speech.transcriber import FasterWhisperSettings, FasterWhisperStreamingTranscriber
@@ -31,8 +33,11 @@ class StatusWindow(QWidget):
         super().__init__(parent)
         self._config = config
         self._worker: DictationWorker | None = None
+        self._call_worker: CallWorker | None = None
+        self._conversation = ConversationStore()
         self._drag_pos: QPoint | None = None
-        self._start_pending = False
+        self._pending_mode: str | None = None
+        self._display_role: str | None = None
         self._body_expanded = False
         self._transcript_capped = False
         self._transcriber: FasterWhisperStreamingTranscriber | None = None
@@ -150,44 +155,81 @@ class StatusWindow(QWidget):
         self.toggle_dictation()
 
     def is_busy(self) -> bool:
-        return self._start_pending or (self._worker is not None and self._worker.isRunning())
+        return (
+            self._pending_mode is not None
+            or (self._worker is not None and self._worker.isRunning())
+            or (self._call_worker is not None and self._call_worker.isRunning())
+        )
 
     def on_hotkey(self) -> None:
         self.toggle_dictation()
 
+    def on_call_hotkey(self) -> None:
+        self.toggle_call()
+
     def toggle_dictation(self) -> None:
-        if self._start_pending:
-            self._start_pending = False
-            self.hide()
-            self._set_state("idle", "Ready", "fa5s.microphone")
+        if self._pending_mode == "dictation":
+            self._cancel_pending()
+            return
+        if self._pending_mode == "call" or (
+            self._call_worker is not None and self._call_worker.isRunning()
+        ):
+            self._show_error("End the active call before dictating")
             return
         if self._worker is not None and self._worker.isRunning():
             self._set_state("finalizing", "Finalizing", "fa5s.microphone-slash")
             self._show_silence()
             self._worker.request_stop()
             return
-        if self._transcriber is None:
-            self._show_error("Run quack-yapper setup first")
-            return
-        if self._preloader is not None and self._preloader.isRunning():
-            self._start_pending = True
-            self._center_on_cursor_screen()
-            self._set_state("preparing", "Preparing", "fa5s.hourglass-half")
-            self.show()
-            self.raise_()
+        if not self._ensure_transcriber("dictation"):
             return
         self._start_dictation()
 
+    def toggle_call(self) -> None:
+        if self._pending_mode == "call":
+            self._cancel_pending()
+            return
+        if self._pending_mode == "dictation" or (self._worker is not None and self._worker.isRunning()):
+            self._show_error("Stop dictation before starting a call")
+            return
+        if self._call_worker is not None and self._call_worker.isRunning():
+            self._set_state("call_ending", "Ending call", "fa5s.phone-slash")
+            self._show_silence()
+            self._call_worker.request_stop()
+            return
+        if not self._ensure_transcriber("call"):
+            return
+        self._start_call()
+
+    def _ensure_transcriber(self, mode: str) -> bool:
+        if self._transcriber is None:
+            self._show_error("Run quack-yapper setup first")
+            return False
+        if self._preloader is not None and self._preloader.isRunning():
+            self._pending_mode = mode
+            self._center_on_cursor_screen()
+            icon = "fa5s.headset" if mode == "call" else "fa5s.hourglass-half"
+            self._set_state("preparing", "Preparing", icon)
+            self.show()
+            self.raise_()
+            return False
+        return True
+
+    def _cancel_pending(self) -> None:
+        self._pending_mode = None
+        self.hide()
+        self._set_state("idle", "Ready", "fa5s.microphone")
+
     def _on_preload_finished(self) -> None:
-        if self._start_pending:
-            self._start_pending = False
+        pending_mode = self._pending_mode
+        self._pending_mode = None
+        if pending_mode == "dictation":
             self._start_dictation()
+        elif pending_mode == "call":
+            self._start_call()
 
     def _start_dictation(self) -> None:
-        self._transcript.clear()
-        self._body_expanded = False
-        self._transcript_capped = False
-        self._set_body_visible(False)
+        self._reset_transcript()
         self._center_on_cursor_screen()
         self._set_state("listening", "Listening", "fa5s.microphone")
         self._show_silence()
@@ -201,6 +243,62 @@ class StatusWindow(QWidget):
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
         worker.start()
+
+    def _start_call(self) -> None:
+        self._reset_transcript()
+        self._center_on_cursor_screen()
+        self._set_state("call_listening", "Listening", "fa5s.headset")
+        self._show_silence()
+        self.show()
+        self.raise_()
+        worker = CallWorker(self._config, self._transcriber, self._conversation, parent=self)
+        worker.state_changed.connect(self._on_call_state)
+        worker.user_text_received.connect(self._append_user_text)
+        worker.assistant_text_received.connect(self._append_assistant_text)
+        worker.level_received.connect(self._on_level)
+        worker.call_completed.connect(self._on_call_completed)
+        worker.call_failed.connect(self._show_error)
+        worker.finished.connect(self._on_worker_finished)
+        self._call_worker = worker
+        worker.start()
+
+    def _reset_transcript(self) -> None:
+        self._transcript.clear()
+        self._display_role = None
+        self._body_expanded = False
+        self._transcript_capped = False
+        self._set_body_visible(False)
+
+    def _on_call_state(self, state: str) -> None:
+        if state == "listening":
+            if self._display_role != "assistant":
+                self._body_expanded = False
+                self._set_body_visible(False)
+            self._set_state("call_listening", "Listening", "fa5s.headset")
+        elif state == "thinking":
+            self._body_expanded = False
+            self._set_body_visible(False)
+            self._set_state("thinking", "Thinking", "fa5s.robot")
+            self._show_silence()
+        elif state == "responding":
+            self._set_state("responding", "Responding", "fa5s.robot")
+
+    def _append_user_text(self, text: str) -> None:
+        self._append_role_text("user", text)
+
+    def _append_assistant_text(self, text: str) -> None:
+        self._append_role_text("assistant", text)
+
+    def _append_role_text(self, role: str, text: str) -> None:
+        if self._display_role != role:
+            self._transcript.clear()
+            self._transcript_capped = False
+            self._display_role = role
+        self._append_text(text)
+
+    def _on_call_completed(self) -> None:
+        self.hide()
+        self._set_state("idle", "Ready", "fa5s.microphone")
 
     def _on_level(self, level: float) -> None:
         self._waveform.update_amplitude(level)
@@ -245,6 +343,8 @@ class StatusWindow(QWidget):
         worker = self.sender()
         if worker is self._worker:
             self._worker = None
+        if worker is self._call_worker:
+            self._call_worker = None
         worker.deleteLater()
 
     def _toggle_body(self) -> None:
@@ -293,6 +393,9 @@ class StatusWindow(QWidget):
         if self._worker is not None and self._worker.isRunning():
             self._worker.request_stop()
             self._worker.wait()
+        if self._call_worker is not None and self._call_worker.isRunning():
+            self._call_worker.request_stop()
+            self._call_worker.wait()
         if self._preloader is not None and self._preloader.isRunning():
             self._preloader.wait()
 

@@ -8,6 +8,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from quack_yapper.config import load as load_config
+from quack_yapper.desktop.agent_model_menu import AgentModelMenu
 from quack_yapper.desktop.hotkey import HotkeyBridge, HotkeyListener
 from quack_yapper.desktop.microphone_menu import MicrophoneMenu
 from quack_yapper.desktop.status_window import StatusWindow
@@ -16,6 +17,10 @@ from quack_yapper.desktop.status_window import StatusWindow
 def _make_tray_icon(state: str = "idle") -> QIcon:
     icon = {
         "listening": "fa5s.microphone",
+        "call_listening": "fa5s.headset",
+        "thinking": "fa5s.robot",
+        "responding": "fa5s.robot",
+        "call_ending": "fa5s.phone-slash",
         "preparing": "fa5s.hourglass-half",
         "finalizing": "fa5s.hourglass-half",
         "inserting": "fa5s.arrow-right",
@@ -31,24 +36,36 @@ def main() -> None:
     config = load_config()
     overlay = StatusWindow(config)
 
-    bridge = HotkeyBridge()
-    bridge.triggered.connect(overlay.on_hotkey)
+    dictation_bridge = HotkeyBridge()
+    dictation_bridge.triggered.connect(overlay.on_hotkey)
+    call_bridge = HotkeyBridge()
+    call_bridge.triggered.connect(overlay.on_call_hotkey)
 
-    listener = HotkeyListener(config.hotkeys.toggle_recording, bridge)
-    listener.start()
+    dictation_listener = HotkeyListener(config.hotkeys.toggle_recording, dictation_bridge)
+    call_listener = HotkeyListener(config.hotkeys.toggle_call, call_bridge)
+    dictation_listener.start()
+    call_listener.start()
 
     tray = QSystemTrayIcon(_make_tray_icon(), app)
     tray.setToolTip("Quack Yapper")
     overlay.status_changed.connect(lambda state: tray.setIcon(_make_tray_icon(state)))
 
     tray_menu = QMenu()
-    show_action = tray_menu.addAction("Start/Stop Dictation")
-    show_action.triggered.connect(overlay.show_window)
+    dictation_action = tray_menu.addAction("Start/Stop Dictation")
+    dictation_action.triggered.connect(overlay.show_window)
+    call_action = tray_menu.addAction("Start/Stop Call")
+    call_action.triggered.connect(overlay.toggle_call)
     microphone_menu = MicrophoneMenu(config, overlay.is_busy, tray_menu)
     microphone_menu.selection_failed.connect(
         lambda message: tray.showMessage("Quack Yapper", message, QSystemTrayIcon.MessageIcon.Warning, 4000)
     )
     tray_menu.addMenu(microphone_menu)
+    agent_model_menu = AgentModelMenu(config, overlay.is_busy, tray_menu)
+    agent_model_menu.selection_failed.connect(
+        lambda message: tray.showMessage("Quack Yapper", message, QSystemTrayIcon.MessageIcon.Warning, 4000)
+    )
+    tray_menu.addMenu(agent_model_menu)
+    tray_menu.aboutToShow.connect(agent_model_menu.begin_refresh)
     tray_menu.addSeparator()
     exit_action = tray_menu.addAction("Exit")
     exit_action.triggered.connect(app.quit)
@@ -60,7 +77,9 @@ def main() -> None:
         else None
     )
     tray.show()
-    app.aboutToQuit.connect(listener.stop)
+    app.aboutToQuit.connect(dictation_listener.stop)
+    app.aboutToQuit.connect(call_listener.stop)
+    app.aboutToQuit.connect(agent_model_menu.shutdown)
     app.aboutToQuit.connect(overlay.shutdown)
 
     signal.signal(signal.SIGINT, lambda *_: app.quit())

@@ -35,12 +35,31 @@ class QuackNorrisConversationAgent:
         self._agent_fn = agent_fn
 
     @classmethod
-    def from_global_config(cls) -> QuackNorrisConversationAgent:
+    def from_global_config(cls, preferred_model: str | None = None) -> QuackNorrisConversationAgent:
         LLM.setup()
-        model = LLM.default_model()
+        model = preferred_model or LLM.default_model()
         if not model:
             raise ConversationAgentError("Quack Norris has no default model configured")
         return cls(model)
+
+    @staticmethod
+    def model_options() -> tuple[str | None, list[str]]:
+        LLM.setup()
+        return LLM.default_model(), [model for model in LLM.available_models() if _is_chat_model(model)]
+
+    @staticmethod
+    async def discover_model_options() -> tuple[str | None, list[str]]:
+        LLM.setup()
+        configured_models = LLM.available_models()
+        discovered_models = await LLM.refresh_available_models(force=True)
+        dynamic_groups = {config.group for config in LLM.configs() if config.models is None}
+        if any(
+            not any(model.startswith(f"{group}/") for model in discovered_models)
+            for group in dynamic_groups
+        ):
+            discovered_models = await LLM.refresh_available_models(force=True)
+        models = sorted(set(configured_models) | set(discovered_models), key=str.casefold)
+        return LLM.default_model(), [model for model in models if _is_chat_model(model)]
 
     def respond(self, messages: Sequence[ConversationMessage], /) -> AsyncIterator[AgentText]:
         return self._respond(messages)
@@ -89,6 +108,11 @@ class QuackNorrisConversationAgent:
             if not task.done():
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+def _is_chat_model(model: str) -> bool:
+    lowered = model.casefold()
+    return "embed" not in lowered and "trajectory-compaction" not in lowered
 
 
 async def _deny_permission() -> bool:

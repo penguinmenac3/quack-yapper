@@ -6,7 +6,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from quack_yapper.config import AudioConfig, Config, WhisperConfig, save_speech_config
+from quack_yapper.config import (
+    AgentConfig,
+    AudioConfig,
+    Config,
+    WhisperConfig,
+    save_agent_config,
+    save_speech_config,
+)
 
 
 class HotkeyConfigTests(unittest.TestCase):
@@ -15,6 +22,25 @@ class HotkeyConfigTests(unittest.TestCase):
 
         self.assertEqual(config.hotkeys.toggle_recording, "ctrl+shift+z")
         self.assertEqual(config.hotkeys.toggle_call, "ctrl+shift+a")
+        self.assertEqual(config.agent.model, "")
+
+
+class SaveAgentConfigTests(unittest.TestCase):
+    def test_updates_only_agent_model(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "config.toml"
+            path.write_text('[audio]\ninput_device = "Webcam"\n', encoding="utf-8")
+
+            save_agent_config(AgentConfig("nexus/claude-haiku-4.5"), path)
+            parsed = tomllib.loads(path.read_text(encoding="utf-8"))
+
+            self.assertEqual(parsed["agent"]["model"], "nexus/claude-haiku-4.5")
+            self.assertEqual(parsed["audio"]["input_device"], "Webcam")
+
+    def test_rejects_multiline_model(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with self.assertRaisesRegex(ValueError, "single-line"):
+                save_agent_config(AgentConfig("model\ninjected"), Path(temp_dir) / "config.toml")
 
 
 class SaveSetupTests(unittest.TestCase):
