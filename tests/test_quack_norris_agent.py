@@ -35,6 +35,8 @@ class QuackNorrisConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Always respond in English", calls[0]["system_prompt"])
         self.assertIn("automatic speech transcript", calls[0]["system_prompt"])
         self.assertIn("clarifying question", calls[0]["system_prompt"])
+        self.assertIn("plain spoken text only", calls[0]["system_prompt"])
+        self.assertIn("Never use Markdown", calls[0]["system_prompt"])
         self.assertFalse(await calls[0]["on_permission_request"](object()))
 
     async def test_maps_provider_error_to_safe_adapter_error(self) -> None:

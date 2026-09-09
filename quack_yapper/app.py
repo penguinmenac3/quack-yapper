@@ -4,7 +4,7 @@ import sys
 import qtawesome as qta
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from quack_yapper.config import load as load_config
@@ -15,18 +15,8 @@ from quack_yapper.desktop.status_window import StatusWindow
 from quack_yapper.desktop.voice_menu import VoiceMenu
 
 
-def _make_tray_icon(state: str = "idle") -> QIcon:
-    icon = {
-        "listening": "fa5s.microphone",
-        "call_listening": "fa5s.headset",
-        "thinking": "fa5s.robot",
-        "speaking": "fa5s.robot",
-        "call_ending": "fa5s.phone-slash",
-        "preparing": "fa5s.hourglass-half",
-        "finalizing": "fa5s.hourglass-half",
-        "error": "fa5s.exclamation-triangle",
-    }.get(state, "fa5s.microphone-slash")
-    return qta.icon(icon, color="white", scale_factor=0.9)
+def _make_tray_icon() -> QIcon:
+    return qta.icon("fa5s.robot", color="white", scale_factor=0.9)
 
 
 def main() -> None:
@@ -48,7 +38,9 @@ def main() -> None:
 
     tray = QSystemTrayIcon(_make_tray_icon(), app)
     tray.setToolTip("Quack Yapper")
-    overlay.status_changed.connect(lambda state: tray.setIcon(_make_tray_icon(state)))
+    overlay.error_occurred.connect(
+        lambda message: tray.showMessage("Quack Yapper", message, QSystemTrayIcon.MessageIcon.Warning, 4000)
+    )
 
     tray_menu = QMenu()
     dictation_action = tray_menu.addAction("Start/Stop Dictation")
@@ -79,7 +71,7 @@ def main() -> None:
     tray.setContextMenu(tray_menu)
 
     tray.activated.connect(
-        lambda reason: overlay.show_window()
+        lambda reason: tray_menu.popup(QCursor.pos())
         if reason == QSystemTrayIcon.ActivationReason.Trigger
         else None
     )

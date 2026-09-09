@@ -217,10 +217,7 @@ class SoundDeviceAudioSource:
 
         def callback(indata: np.ndarray, _frames: int, _time: Any, status: Any) -> None:
             if status:
-                logger.warning("Audio input status: %s", status)
-                failure = AudioCaptureOverflow("audio input overflowed")
-                spool.abort(failure)
-                raise sd.CallbackAbort
+                logger.warning("Recovering from audio input status: %s", status)
             if self._level_callback is not None:
                 values = indata.astype(np.float32) / 32768.0
                 try:

@@ -106,6 +106,7 @@ class DiskAudioSpoolTests(unittest.IsolatedAsyncioTestCase):
 class _FakeInputStream:
     started = Event()
     options = {}
+    status = None
 
     def __init__(self, callback, **options) -> None:
         self._callback = callback
@@ -113,7 +114,7 @@ class _FakeInputStream:
         type(self).options = options
 
     def start(self) -> None:
-        self._callback(np.zeros((48_000, 1), dtype="<i2"), 48_000, None, None)
+        self._callback(np.zeros((48_000, 1), dtype="<i2"), 48_000, None, self.status)
         self.started.set()
 
     def stop(self) -> None:
@@ -121,6 +122,18 @@ class _FakeInputStream:
 
     def close(self) -> None:
         pass
+
+
+class _InputOverflowStatus:
+    def __bool__(self) -> bool:
+        return True
+
+    def __str__(self) -> str:
+        return "input overflow"
+
+
+class _OverflowInputStream(_FakeInputStream):
+    status = _InputOverflowStatus()
 
 
 class SoundDeviceAudioSourceTests(unittest.IsolatedAsyncioTestCase):
@@ -148,6 +161,26 @@ class SoundDeviceAudioSourceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(levels, [0.0])
             self.assertEqual(_FakeInputStream.options["latency"], "high")
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
+
+    async def test_recovers_from_portaudio_input_overflow_flag(self) -> None:
+        _OverflowInputStream.started.clear()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = SoundDeviceAudioSource(
+                input_sample_rate=48_000,
+                temp_dir=Path(temp_dir),
+                stream_factory=_OverflowInputStream,
+            )
+
+            async def collect():
+                return [frame async for frame in source.capture()]
+
+            with self.assertLogs("quack_yapper.speech.audio", level="WARNING"):
+                task = asyncio.create_task(collect())
+                await asyncio.to_thread(_OverflowInputStream.started.wait)
+                await source.stop()
+                frames = await task
+
+            self.assertEqual(sum(len(frame.pcm) for frame in frames), 16_000 * 2)
 
 
 if __name__ == "__main__":

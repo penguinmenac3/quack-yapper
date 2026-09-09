@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class StatusWindow(QWidget):
-    status_changed = Signal(str)
+    error_occurred = Signal(str)
 
     def __init__(self, config: Config, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -59,14 +59,14 @@ class StatusWindow(QWidget):
         dark = self._config.ui.theme == "dark"
         background = "#30343b" if dark else "#eff1f5"
         border = "#5b616b" if dark else "#acb0be"
-        text = "#f2f4f8" if dark else "#303446"
         muted = "#b4bbc6" if dark else "#6c6f85"
         accent = "#9ccfd8" if dark else "#1e66f5"
         self._wave_background = background
         self._wave_active_color = accent
+        self._wave_speech_color = "#a6e3a1" if dark else "#40a02b"
         self._wave_silent_color = muted
 
-        self.setFixedSize(360, 52)
+        self.setFixedSize(92, 52)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
 
@@ -80,12 +80,8 @@ class StatusWindow(QWidget):
         self._mode_icon = QLabel()
         self._mode_icon.setFixedSize(24, 24)
         header.addWidget(self._mode_icon)
-        self._status = QLabel("Ready")
-        self._status.setMinimumWidth(90)
-        header.addWidget(self._status)
         self._waveform = WaveformWidget()
-        self._waveform.setFixedHeight(34)
-        self._waveform.setMinimumWidth(190)
+        self._waveform.setFixedSize(34, 34)
         self._waveform.set_colors(background, muted)
         header.addWidget(self._waveform, stretch=1)
 
@@ -96,14 +92,9 @@ class StatusWindow(QWidget):
                 border: 1px solid {border};
                 border-radius: 22px;
             }}
-            QLabel {{
-                color: {text};
-                font-family: "Segoe UI", "Inter", sans-serif;
-                font-size: 14px;
-            }}
             """
         )
-        self._set_icon("fa5s.microphone", muted)
+        self._set_icon("fa5s.headset", muted)
 
     def _apply_window_flags(self) -> None:
         self.setWindowFlags(
@@ -141,7 +132,7 @@ class StatusWindow(QWidget):
             self._show_error("End the active call before dictating")
             return
         if self._worker is not None and self._worker.isRunning():
-            self._set_state("finalizing", "Finalizing", "fa5s.microphone-slash")
+            self._set_state("finalizing", "fa5s.headset")
             self._show_silence()
             self._worker.request_stop()
             return
@@ -157,7 +148,7 @@ class StatusWindow(QWidget):
             self._show_error("Stop dictation before starting a call")
             return
         if self._call_worker is not None and self._call_worker.isRunning():
-            self._set_state("call_ending", "Ending call", "fa5s.phone-slash")
+            self._set_state("call_ending", "fa5s.microphone-slash")
             self._show_silence()
             self._call_worker.request_stop()
             return
@@ -176,8 +167,8 @@ class StatusWindow(QWidget):
         if (self._preloader is not None and self._preloader.isRunning()) or preparing_voice:
             self._pending_mode = mode
             self._center_on_cursor_screen()
-            icon = "fa5s.headset" if mode == "call" else "fa5s.hourglass-half"
-            self._set_state("preparing", "Preparing", icon)
+            icon = "fa5s.microphone" if mode == "call" else "fa5s.headset"
+            self._set_state("preparing", icon)
             self.show()
             self.raise_()
             return False
@@ -186,7 +177,7 @@ class StatusWindow(QWidget):
     def _cancel_pending(self) -> None:
         self._pending_mode = None
         self.hide()
-        self._set_state("idle", "Ready", "fa5s.microphone")
+        self._set_state("idle", "fa5s.headset")
 
     def _on_preload_finished(self) -> None:
         self._resume_pending_mode()
@@ -204,7 +195,7 @@ class StatusWindow(QWidget):
     def _start_dictation(self) -> None:
         self._dictation_insert_failed = False
         self._center_on_cursor_screen()
-        self._set_state("listening", "Listening", "fa5s.microphone")
+        self._set_state("listening", "fa5s.headset")
         self._show_silence()
         self.show()
         self.raise_()
@@ -254,7 +245,7 @@ class StatusWindow(QWidget):
 
     def _start_call(self) -> None:
         self._center_on_cursor_screen()
-        self._set_state("call_listening", "Listening", "fa5s.headset")
+        self._set_state("call_listening", "fa5s.microphone")
         self._show_silence()
         self.show()
         self.raise_()
@@ -263,11 +254,12 @@ class StatusWindow(QWidget):
             self._config,
             self._transcriber,
             self._conversation,
-            speech_factory=lambda voice: _piper_speech_output(voice, server),
+            speech_factory=lambda voice, level: _piper_speech_output(voice, server, level),
             parent=self,
         )
         worker.state_changed.connect(self._on_call_state)
         worker.level_received.connect(self._on_level)
+        worker.speech_level_received.connect(self._on_speech_level)
         worker.call_completed.connect(self._on_call_completed)
         worker.call_failed.connect(self._show_error)
         worker.finished.connect(self._on_worker_finished)
@@ -278,6 +270,13 @@ class StatusWindow(QWidget):
         self._waveform.update_amplitude(level)
         if level >= _SPEECH_LEVEL:
             self._waveform.set_colors(self._wave_background, self._wave_active_color)
+            self._waveform.set_animation_running(True)
+            self._silence_timer.start()
+
+    def _on_speech_level(self, level: float) -> None:
+        self._waveform.update_amplitude(level)
+        if level > 0:
+            self._waveform.set_colors(self._wave_background, self._wave_speech_color)
             self._waveform.set_animation_running(True)
             self._silence_timer.start()
 
@@ -298,27 +297,27 @@ class StatusWindow(QWidget):
 
     def _on_call_state(self, state: str) -> None:
         if state == "listening":
-            self._set_state("call_listening", "Listening", "fa5s.headset")
+            self._set_state("call_listening", "fa5s.microphone")
+            self._show_silence()
         elif state == "thinking":
-            self._set_state("thinking", "Thinking", "fa5s.robot")
+            self._set_state("thinking", "fa5s.robot")
             self._show_silence()
         elif state == "speaking":
-            self._set_state("speaking", "Speaking", "fa5s.robot")
+            self._set_state("speaking", "fa5s.robot")
 
     def _on_call_completed(self) -> None:
         self.hide()
-        self._set_state("idle", "Ready", "fa5s.microphone")
+        self._set_state("idle", "fa5s.headset")
 
     def _on_completed(self, _transcript: str) -> None:
         if self._dictation_insert_failed:
             return
         self.hide()
-        self._set_state("idle", "Ready", "fa5s.microphone")
+        self._set_state("idle", "fa5s.headset")
 
     def _show_error(self, message: str) -> None:
-        self._status.setText(message)
         self._set_icon("fa5s.exclamation-triangle", "#f38ba8")
-        self.status_changed.emit("error")
+        self.error_occurred.emit(message)
         if not self.isVisible():
             self._center_on_cursor_screen()
             self.show()
@@ -332,11 +331,9 @@ class StatusWindow(QWidget):
             self._call_worker = None
         worker.deleteLater()
 
-    def _set_state(self, state: str, label: str, icon: str) -> None:
+    def _set_state(self, _state: str, icon: str) -> None:
         color = "#f2f4f8" if self._config.ui.theme == "dark" else "#303446"
-        self._status.setText(label)
         self._set_icon(icon, color)
-        self.status_changed.emit(state)
 
     def _set_icon(self, icon: str, color: str) -> None:
         self._mode_icon.setPixmap(qta.icon(icon, color=color).pixmap(22, 22))

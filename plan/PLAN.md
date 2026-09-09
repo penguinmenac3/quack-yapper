@@ -129,7 +129,7 @@ Create an isolated implementation workspace and establish the behavior of the cu
 
 ### Goal
 
-Transcribe speech while the user is speaking and display a delayed-live transcript. Dictation mode remains explicitly terminated by the user.
+Transcribe speech while the user is speaking and insert stable text directly at the active cursor. Dictation mode remains explicitly terminated by the user.
 
 ### Architecture
 
@@ -200,17 +200,12 @@ Append-only stable text stream
 
 #### UI
 
-- Replace the current overlay with a compact visualization that observes controller and service state.
-- Hide the overlay when no call or dictation is active; keep a tray icon while the application runs.
-- Use a headset icon for calls and a microphone icon for dictation.
-- Show the current state, mode-appropriate status icon, and waveform/activity in the top bar.
-- Expand the body with the live transcript from zero height up to a configured maximum.
-- Collapse transcript detail after the user turn while the agent works, with an explicit toggle to reveal it.
-- Mirror high-level listening, waiting, thinking, speaking, and tool activity in the tray icon.
-- Append stable transcription text as it arrives; tentative hypotheses are not exposed to the UI.
-- Keep the transcript editable after stopping.
-- Preserve insertion at the previous cursor.
-- Remove AI Enhance and screenshot enhancement from the replacement UI.
+- Use a compact icon-and-waveform visualization that observes controller and service state.
+- Hide the overlay when no call or dictation is active; keep a static robot tray icon for configuration.
+- Use a headset icon for dictation, a microphone while the foreground agent listens, and a robot while it thinks or speaks.
+- Keep the waveform roughly square: blue for user speech, paused gray during silence or thinking, and green for synthesized speech.
+- Show no transcript or assistant text in the overlay.
+- Insert stable dictation text directly at the active cursor and insert the final tail after stopping.
 
 #### Diagnostics
 

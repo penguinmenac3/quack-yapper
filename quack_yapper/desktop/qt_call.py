@@ -22,10 +22,14 @@ from quack_yapper.speech.transcriber import FasterWhisperStreamingTranscriber
 logger = logging.getLogger(__name__)
 
 
-def _piper_speech_output(voice: str, server: PiperServer | None = None) -> SpeechOutput:
+def _piper_speech_output(
+    voice: str,
+    server: PiperServer | None = None,
+    level_callback: Callable[[float], None] | None = None,
+) -> SpeechOutput:
     return SpeechOutput(
         PiperSpeechSynthesizer(PiperSettings(voice), server=server),
-        SoundDeviceAudioPlayer(),
+        SoundDeviceAudioPlayer(level_callback=level_callback),
     )
 
 
@@ -61,6 +65,7 @@ class PiperPreloadWorker(QThread):
 class CallWorker(QThread):
     state_changed = Signal(str)
     level_received = Signal(float)
+    speech_level_received = Signal(float)
     call_completed = Signal()
     call_failed = Signal(str)
 
@@ -70,7 +75,7 @@ class CallWorker(QThread):
         transcriber: FasterWhisperStreamingTranscriber,
         conversation: ConversationStore,
         agent_factory: Callable[[str | None], ConversationAgent] = QuackNorrisConversationAgent.from_global_config,
-        speech_factory: Callable[[str], SpeechOutput] = _piper_speech_output,
+        speech_factory: Callable[[str, Callable[[float], None]], SpeechOutput] = _piper_speech_output,
         thinking_sound_factory: Callable[[], ThinkingSound] = ThinkingSound,
         parent=None,
     ) -> None:
@@ -136,7 +141,10 @@ class CallWorker(QThread):
             if self._stop_requested:
                 self.call_completed.emit()
                 return
-        self._speech = self._speech_factory(self._config.tts.voice)
+        self._speech = self._speech_factory(
+            self._config.tts.voice,
+            self.speech_level_received.emit,
+        )
         await self._speech.preload()
         controller = configured_call(
             self._config,

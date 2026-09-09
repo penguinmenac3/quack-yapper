@@ -33,7 +33,9 @@ class StatusWindowTests(unittest.TestCase):
         config.whisper.device = "cpu"
         window = StatusWindow(config)
 
+        self.assertEqual(window.size().width(), 92)
         self.assertEqual(window.size().height(), 52)
+        self.assertFalse(hasattr(window, "_status"))
         self.assertFalse(hasattr(window, "_transcript"))
         self.assertTrue(window.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
         self.assertTrue(window.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating))
@@ -56,7 +58,6 @@ class StatusWindowTests(unittest.TestCase):
         window.toggle_dictation()
 
         self.assertEqual(window._pending_mode, "dictation")
-        self.assertEqual(window._status.text(), "Preparing")
         dictation_worker.assert_not_called()
         window.close()
 
@@ -75,13 +76,15 @@ class StatusWindowTests(unittest.TestCase):
         window = StatusWindow(config)
 
         window.toggle_call()
-        window._on_call_state("thinking")
-        self.assertEqual(window._status.text(), "Thinking")
-        window._on_call_state("speaking")
-        self.assertEqual(window._status.text(), "Speaking")
-        window._on_call_state("listening")
+        with patch.object(window, "_set_icon") as set_icon:
+            window._on_call_state("thinking")
+            window._on_call_state("speaking")
+            window._on_call_state("listening")
 
-        self.assertEqual(window._status.text(), "Listening")
+        self.assertEqual(
+            [item.args[0] for item in set_icon.call_args_list],
+            ["fa5s.robot", "fa5s.robot", "fa5s.microphone"],
+        )
         call_worker.return_value.start.assert_called_once_with()
         window.close()
 
@@ -95,9 +98,12 @@ class StatusWindowTests(unittest.TestCase):
         window._on_level(0.5)
         active_color = window._waveform._bar.name()
         self.assertTrue(window._waveform._timer.isActive())
+        window._on_speech_level(0.5)
+        speech_color = window._waveform._bar.name()
+        self.assertNotEqual(speech_color, active_color)
         window._show_silence()
 
-        self.assertNotEqual(window._waveform._bar.name(), active_color)
+        self.assertNotEqual(window._waveform._bar.name(), speech_color)
         self.assertEqual(window._waveform._samples[-1], 0.0)
         self.assertFalse(window._waveform._timer.isActive())
         window.close()

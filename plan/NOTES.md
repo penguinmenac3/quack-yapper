@@ -191,17 +191,14 @@ Do not keep `OverlayWindow` as the owner of every operation. Introduce applicati
 
 The replacement is a compact, transient visualization overlay:
 
-- no call or dictation: overlay hidden; tray icon remains while the application runs;
-- top bar: mode/status icon, concise state label, and waveform/activity visualization;
-- call mode uses a headset icon; dictation mode uses a microphone icon;
-- listening shows active headphones;
-- thinking, speaking, or invoking tools shows a robot state;
-- waiting without listening shows crossed-out headphones;
-- live transcript expands the body from zero height up to a maximum height;
-- after the user turn, transcript detail collapses while the agent works;
-- the user may explicitly toggle the transcript body.
+- no call or dictation: overlay hidden; static robot tray icon remains for configuration;
+- overlay: no text, only a mode/status icon and roughly square waveform;
+- dictation: headset icon and blue user waveform;
+- call listening: microphone icon and blue user waveform;
+- thinking: robot icon with the previous user waveform paused in gray;
+- speaking: robot icon with synthesized speech rendered as a green waveform.
 
-The tray icon mirrors the same high-level status. The UI must not become the owner of audio, transcription, agent, or call state.
+The UI must not become the owner of audio, transcription, agent, or call state.
 
 ## Current Quack Norris Capabilities
 

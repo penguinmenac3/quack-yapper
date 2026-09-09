@@ -45,7 +45,8 @@ class SoundDeviceAudioPlayerTests(unittest.IsolatedAsyncioTestCase):
             streams.append(stream)
             return stream
 
-        player = SoundDeviceAudioPlayer(factory)
+        levels = []
+        player = SoundDeviceAudioPlayer(factory, level_callback=levels.append)
         frames = (
             AudioFrame(b"\x00\x00", 22_050),
             AudioFrame(b"\x01\x00", 22_050),
@@ -56,6 +57,8 @@ class SoundDeviceAudioPlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(streams[0].writes, [b"\x00\x00", b"\x01\x00"])
         self.assertTrue(streams[0].stopped)
         self.assertTrue(streams[0].closed)
+        self.assertGreater(max(levels), 0)
+        self.assertEqual(levels[-1], 0.0)
 
     async def test_rejects_format_changes(self) -> None:
         stream = _Stream()

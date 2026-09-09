@@ -96,7 +96,7 @@ Audio cues form a privacy contract:
 
 The desktop UI is a visualization of application state, not the coordinator of application behavior. It is hidden when neither a call nor dictation is active, while a tray icon remains available whenever Quack Yapper runs.
 
-The compact overlay has a status bar with a mode icon, concise state, and waveform or activity visualization. Calls use a headset icon; dictation uses a microphone. The body grows with the live user transcript up to a maximum height, collapses after the user turn while the agent works, and can be toggled explicitly. The tray icon mirrors high-level states such as listening, waiting without listening, thinking, speaking, and tool activity.
+The compact overlay contains only a status icon and a roughly square waveform. Dictation uses a headset icon with a blue user waveform. Calls use a microphone while listening and a robot while thinking or speaking. The thinking waveform pauses in gray; synthesized speech drives it in green. No transcript or assistant text is shown. The tray icon is always a robot and exists only as the configuration entry point.
 
 ![Desktop visualization sketch](UI-CONCEPT.png)
 
@@ -172,10 +172,9 @@ Normal launches load that model and device directly. No separate hardware profil
 ```text
 Start dictation
 → listen and transcribe continuously
-→ display live transcript
+→ insert stable text at the active cursor
 → user explicitly stops
-→ finalize remaining audio
-→ insert at the previous cursor
+→ finalize and insert the remaining audio tail
 ```
 
 Silence never ends dictation. AI Enhance and screenshot enhancement are not initial requirements and may be removed unless a future need justifies them.
