@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from quack_yapper.config import Config
@@ -16,6 +17,17 @@ class StatusWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+
+    @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
+    @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
+    def test_does_not_take_focus_from_insertion_target(self, _transcriber, _preloader) -> None:
+        config = Config()
+        config.whisper.device = "cpu"
+        window = StatusWindow(config)
+
+        self.assertTrue(window.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.assertTrue(window.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating))
+        window.close()
 
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
@@ -109,14 +121,22 @@ class StatusWindowTests(unittest.TestCase):
     @patch("quack_yapper.desktop.status_window.insert_text")
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
-    def test_inserts_completed_transcript(self, _transcriber, _preloader, insert) -> None:
+    def test_streams_dictation_to_cursor_without_repeating_final_text(
+        self,
+        _transcriber,
+        _preloader,
+        insert,
+    ) -> None:
         config = Config()
         config.whisper.device = "cpu"
         window = StatusWindow(config)
 
+        window._insert_dictation_text("hello ")
+        window._insert_dictation_text("world")
         window._on_completed("hello world")
 
-        insert.assert_called_once_with("hello world", window)
+        self.assertEqual([item.args[0] for item in insert.call_args_list], ["hello ", "world"])
+        self.assertTrue(window._transcript.isHidden())
         window.close()
 
 

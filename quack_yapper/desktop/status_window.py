@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import qtawesome as qta
 from PySide6.QtCore import QPoint, QRect, QSize, QTimer, Signal, Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QTextCursor
@@ -25,6 +27,8 @@ _MAX_TRANSCRIPT_HEIGHT = 420
 _SPEECH_LEVEL = 0.03
 _SILENCE_DELAY_MS = 400
 
+logger = logging.getLogger(__name__)
+
 
 class StatusWindow(QWidget):
     status_changed = Signal(str)
@@ -38,6 +42,7 @@ class StatusWindow(QWidget):
         self._drag_pos: QPoint | None = None
         self._pending_mode: str | None = None
         self._display_role: str | None = None
+        self._dictation_insert_failed = False
         self._body_expanded = False
         self._transcript_capped = False
         self._transcriber: FasterWhisperStreamingTranscriber | None = None
@@ -148,8 +153,10 @@ class StatusWindow(QWidget):
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
     def show_window(self) -> None:
         self.toggle_dictation()
@@ -230,13 +237,14 @@ class StatusWindow(QWidget):
 
     def _start_dictation(self) -> None:
         self._reset_transcript()
+        self._dictation_insert_failed = False
         self._center_on_cursor_screen()
         self._set_state("listening", "Listening", "fa5s.microphone")
         self._show_silence()
         self.show()
         self.raise_()
         worker = DictationWorker(self._config, self._transcriber, self)
-        worker.text_received.connect(self._append_text)
+        worker.text_received.connect(self._insert_dictation_text)
         worker.level_received.connect(self._on_level)
         worker.dictation_completed.connect(self._on_completed)
         worker.dictation_failed.connect(self._show_error)
@@ -268,6 +276,16 @@ class StatusWindow(QWidget):
         self._body_expanded = False
         self._transcript_capped = False
         self._set_body_visible(False)
+
+    def _insert_dictation_text(self, text: str) -> None:
+        try:
+            insert_text(text)
+        except Exception:
+            logger.exception("Streaming text insertion failed")
+            self._dictation_insert_failed = True
+            self._show_error("Could not insert dictated text")
+            if self._worker is not None:
+                self._worker.request_stop()
 
     def _on_call_state(self, state: str) -> None:
         if state == "listening":
@@ -321,14 +339,11 @@ class StatusWindow(QWidget):
         self._set_body_visible(True)
         self._resize_transcript()
 
-    def _on_completed(self, transcript: str) -> None:
-        if not transcript:
-            self.hide()
-            self._set_state("idle", "Ready", "fa5s.microphone")
+    def _on_completed(self, _transcript: str) -> None:
+        if self._dictation_insert_failed:
             return
-        self._set_state("inserting", "Inserting", "fa5s.arrow-right")
-        insert_text(transcript, self)
-        self.status_changed.emit("idle")
+        self.hide()
+        self._set_state("idle", "Ready", "fa5s.microphone")
 
     def _show_error(self, message: str) -> None:
         self._status.setText(message)

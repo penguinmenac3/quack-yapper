@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication
 
 
 def _paste() -> None:
     from pynput.keyboard import Controller, Key
 
-    kb = Controller()
-    with kb.pressed(Key.ctrl):
-        kb.press("v")
-        kb.release("v")
+    keyboard = Controller()
+    with keyboard.pressed(Key.ctrl):
+        keyboard.press("v")
+        keyboard.release("v")
 
 
-def insert_text(text: str, overlay: QWidget) -> None:
+def insert_text(text: str) -> None:
+    if not text:
+        return
     QApplication.clipboard().setText(text)
-    overlay.hide()
-    QTimer.singleShot(80, _paste)
+    _paste()

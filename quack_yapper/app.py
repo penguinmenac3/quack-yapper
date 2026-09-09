@@ -23,7 +23,6 @@ def _make_tray_icon(state: str = "idle") -> QIcon:
         "call_ending": "fa5s.phone-slash",
         "preparing": "fa5s.hourglass-half",
         "finalizing": "fa5s.hourglass-half",
-        "inserting": "fa5s.arrow-right",
         "error": "fa5s.exclamation-triangle",
     }.get(state, "fa5s.microphone-slash")
     return qta.icon(icon, color="white", scale_factor=0.9)
