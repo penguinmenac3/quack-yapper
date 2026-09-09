@@ -49,12 +49,12 @@ Quack Yapper application
 ├── Dictation controller
 │   └── explicit stop → finalize → insert
 │
-├── Call controller
-│   ├── endpoint detection
-│   ├── local foreground agent
-│   ├── streaming text-to-speech with internal phrase segmentation
-│   ├── audio playback
-│   ├── interruption
+├── Long-lived call pipeline
+│   ├── input actor → transcript events
+│   ├── agent actor → streamed response events
+│   ├── TTS actor → sentence audio events
+│   ├── playback actor → audible-history acknowledgements
+│   ├── abortable single-producer/single-consumer queues
 │   └── speech barrier for actions
 │
 ├── Delegation
@@ -68,7 +68,7 @@ Quack Yapper application
     └── shared whiteboard
 ```
 
-The desktop UI observes and controls these components; it is not the coordinator of all behavior. Long-running work belongs in controllers or services with explicit state and events.
+The desktop UI observes and sends lifecycle commands; it does not coordinate call behavior. Application-lifetime actors await queue events while idle. Call start and end are events within that runtime, while Piper remains the only subprocess.
 
 ## Replaceable Streaming Interfaces
 

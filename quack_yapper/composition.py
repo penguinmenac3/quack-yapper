@@ -40,8 +40,27 @@ def configured_call(
     interruption_active_provider: Callable[[], bool] = lambda: False,
     calibration_active_provider: Callable[[], bool] = lambda: False,
 ) -> CallController:
+    turns = configured_turn_source(
+        config,
+        transcriber,
+        level_callback,
+        output_level_provider,
+        interruption_active_provider,
+        calibration_active_provider,
+    )
+    return CallController(turns, agent, conversation)
+
+
+def configured_turn_source(
+    config: Config,
+    transcriber: FasterWhisperStreamingTranscriber,
+    level_callback: Callable[[float], None] | None = None,
+    output_level_provider: Callable[[], float] = lambda: 0.0,
+    interruption_active_provider: Callable[[], bool] = lambda: False,
+    calibration_active_provider: Callable[[], bool] = lambda: False,
+) -> EndpointedUserTurnSource:
     device_index = _configured_device_index(config)
-    turns = EndpointedUserTurnSource(
+    return EndpointedUserTurnSource(
         lambda callback: SoundDeviceAudioSource(device=device_index, level_callback=callback),
         transcriber,
         level_callback=level_callback,
@@ -49,7 +68,6 @@ def configured_call(
         interruption_active_provider=interruption_active_provider,
         calibration_active_provider=calibration_active_provider,
     )
-    return CallController(turns, agent, conversation)
 
 
 def _configured_device_index(config: Config) -> int | None:

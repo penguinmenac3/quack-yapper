@@ -140,8 +140,12 @@ class EndpointedUserTurnSource:
                 await text.put(_END)
 
     async def stop(self) -> None:
-        if self._source is not None:
-            await self._source.stop()
+        source = self._source
+        task = self._capture_task
+        if source is not None:
+            await source.stop()
+        if task is not None and task is not asyncio.current_task():
+            await asyncio.gather(task, return_exceptions=True)
 
 
 async def _audio_after_speech(

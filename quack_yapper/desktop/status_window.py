@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from quack_yapper.config import Config
 from quack_yapper.conversation import ConversationStore
 from quack_yapper.desktop.insert import insert_text
-from quack_yapper.desktop.qt_call import CallWorker, PiperPreloadWorker, _piper_speech_output
+from quack_yapper.desktop.qt_call import CallPipelineWorker, PiperPreloadWorker
 from quack_yapper.desktop.qt_dictation import DictationWorker, TranscriberPreloadWorker
 from quack_yapper.desktop.waveform import WaveformWidget
 from quack_yapper.speech.piper import PiperServer, PiperSettings
@@ -30,7 +30,7 @@ class StatusWindow(QWidget):
         super().__init__(parent)
         self._config = config
         self._worker: DictationWorker | None = None
-        self._call_worker: CallWorker | None = None
+        self._call_runtime: CallPipelineWorker | None = None
         self._conversation = ConversationStore()
         self._piper_servers: dict[str, PiperServer] = {}
         self._piper_preloaders: dict[str, PiperPreloadWorker] = {}
@@ -113,7 +113,7 @@ class StatusWindow(QWidget):
         return (
             self._pending_mode is not None
             or (self._worker is not None and self._worker.isRunning())
-            or (self._call_worker is not None and self._call_worker.isRunning())
+            or (self._call_runtime is not None and self._call_runtime.call_active())
         )
 
     def on_hotkey(self) -> None:
@@ -127,7 +127,7 @@ class StatusWindow(QWidget):
             self._cancel_pending()
             return
         if self._pending_mode == "call" or (
-            self._call_worker is not None and self._call_worker.isRunning()
+            self._call_runtime is not None and self._call_runtime.call_active()
         ):
             self._show_error("End the active call before dictating")
             return
@@ -147,10 +147,11 @@ class StatusWindow(QWidget):
         if self._pending_mode == "dictation" or (self._worker is not None and self._worker.isRunning()):
             self._show_error("Stop dictation before starting a call")
             return
-        if self._call_worker is not None and self._call_worker.isRunning():
+        if self._call_runtime is not None and self._call_runtime.call_active():
             self._set_state("call_ending", "fa5s.microphone-slash")
             self._show_silence()
-            self._call_worker.request_stop()
+            self._call_runtime.end_call()
+            self.hide()
             return
         if not self._ensure_ready("call"):
             return
@@ -211,6 +212,9 @@ class StatusWindow(QWidget):
     def preload_voice(self, voice: str) -> None:
         if voice in self._piper_servers:
             return
+        if self._call_runtime is not None:
+            self._call_runtime.shutdown_runtime()
+            self._call_runtime = None
         server = PiperServer(PiperSettings(voice))
         previous_servers = tuple(self._piper_servers.values())
         worker = PiperPreloadWorker(server, previous_servers, parent=self)
@@ -249,22 +253,22 @@ class StatusWindow(QWidget):
         self._show_silence()
         self.show()
         self.raise_()
-        server = self._piper_servers[self._config.tts.voice]
-        worker = CallWorker(
-            self._config,
-            self._transcriber,
-            self._conversation,
-            speech_factory=lambda voice, level: _piper_speech_output(voice, server, level),
-            parent=self,
-        )
-        worker.state_changed.connect(self._on_call_state)
-        worker.level_received.connect(self._on_level)
-        worker.speech_level_received.connect(self._on_speech_level)
-        worker.call_completed.connect(self._on_call_completed)
-        worker.call_failed.connect(self._show_error)
-        worker.finished.connect(self._on_worker_finished)
-        self._call_worker = worker
-        worker.start()
+        if self._call_runtime is None:
+            server = self._piper_servers[self._config.tts.voice]
+            runtime = CallPipelineWorker(
+                self._config,
+                self._transcriber,
+                self._conversation,
+                server,
+                parent=self,
+            )
+            runtime.state_changed.connect(self._on_call_state)
+            runtime.level_received.connect(self._on_level)
+            runtime.speech_level_received.connect(self._on_speech_level)
+            runtime.call_failed.connect(self._show_error)
+            self._call_runtime = runtime
+            runtime.start()
+        self._call_runtime.begin_call()
 
     def _on_level(self, level: float) -> None:
         self._waveform.update_amplitude(level)
@@ -305,10 +309,6 @@ class StatusWindow(QWidget):
         elif state == "speaking":
             self._set_state("speaking", "fa5s.robot")
 
-    def _on_call_completed(self) -> None:
-        self.hide()
-        self._set_state("idle", "fa5s.headset")
-
     def _on_completed(self, _transcript: str) -> None:
         if self._dictation_insert_failed:
             return
@@ -327,8 +327,6 @@ class StatusWindow(QWidget):
         worker = self.sender()
         if worker is self._worker:
             self._worker = None
-        if worker is self._call_worker:
-            self._call_worker = None
         worker.deleteLater()
 
     def _set_state(self, _state: str, icon: str) -> None:
@@ -350,9 +348,8 @@ class StatusWindow(QWidget):
         if self._worker is not None and self._worker.isRunning():
             self._worker.request_stop()
             self._worker.wait()
-        if self._call_worker is not None and self._call_worker.isRunning():
-            self._call_worker.request_stop()
-            self._call_worker.wait()
+        if self._call_runtime is not None:
+            self._call_runtime.shutdown_runtime()
         if self._preloader is not None and self._preloader.isRunning():
             self._preloader.wait()
         for worker in self._piper_preloaders.values():

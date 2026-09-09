@@ -13,6 +13,7 @@ class _Synthesizer:
     def __init__(self) -> None:
         self.text = []
         self.preloaded = False
+        self.interrupted = False
         self.closed = False
 
     async def preload(self) -> None:
@@ -22,6 +23,9 @@ class _Synthesizer:
         async for chunk in text:
             self.text.append(chunk)
             yield _FRAME
+
+    async def interrupt(self) -> None:
+        self.interrupted = True
 
     async def close(self) -> None:
         self.closed = True
@@ -68,6 +72,20 @@ class SpeechOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(player.frames, [_FRAME, _FRAME])
         self.assertTrue(synthesizer.closed)
         self.assertTrue(player.stopped)
+
+    async def test_interrupt_resets_synthesizer_and_allows_next_response(self) -> None:
+        synthesizer = _Synthesizer()
+        player = _Player()
+        output = SpeechOutput(synthesizer, player)
+
+        await output.append("old response")
+        await asyncio.sleep(0)
+        await output.interrupt()
+        await output.append("new response")
+        await output.finish_response()
+
+        self.assertTrue(synthesizer.interrupted)
+        self.assertIn("new response", synthesizer.text)
 
     async def test_stop_interrupts_response_finishing_cleanly(self) -> None:
         player = _BlockingPlayer()

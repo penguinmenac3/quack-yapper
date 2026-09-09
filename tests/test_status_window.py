@@ -61,15 +61,16 @@ class StatusWindowTests(unittest.TestCase):
         dictation_worker.assert_not_called()
         window.close()
 
-    @patch("quack_yapper.desktop.status_window.CallWorker")
+    @patch("quack_yapper.desktop.status_window.CallPipelineWorker")
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
     def test_starts_voice_only_call_and_tracks_state(
         self,
         _transcriber,
         preloader,
-        call_worker,
+        call_runtime,
     ) -> None:
+        call_runtime.return_value.call_active.return_value = False
         config = Config()
         config.whisper.device = "cpu"
         preloader.return_value.isRunning.return_value = False
@@ -85,7 +86,8 @@ class StatusWindowTests(unittest.TestCase):
             [item.args[0] for item in set_icon.call_args_list],
             ["fa5s.robot", "fa5s.robot", "fa5s.microphone"],
         )
-        call_worker.return_value.start.assert_called_once_with()
+        call_runtime.return_value.start.assert_called_once_with()
+        call_runtime.return_value.begin_call.assert_called_once_with()
         window.close()
 
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")

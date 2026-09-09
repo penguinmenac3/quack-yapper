@@ -93,7 +93,7 @@ class CallWorkerTests(unittest.IsolatedAsyncioTestCase):
         thinking_sound = Mock()
         thinking_sound.stop = AsyncMock()
         speech = Mock()
-        speech.stop = AsyncMock()
+        speech.interrupt = AsyncMock()
         worker = CallWorker(
             Config(),
             object(),
@@ -105,8 +105,54 @@ class CallWorkerTests(unittest.IsolatedAsyncioTestCase):
         await worker._handle_barge_in(controller)
 
         thinking_sound.stop.assert_awaited_once_with()
-        speech.stop.assert_awaited_once_with()
+        speech.interrupt.assert_awaited_once_with()
         controller.interrupt.assert_awaited_once_with()
+
+    async def test_signals_agent_interrupt_before_slow_audio_shutdown(self) -> None:
+        controller = Mock()
+        controller.wait_for_barge_in = AsyncMock()
+        controller.interrupt = AsyncMock()
+        thinking_sound = Mock()
+        thinking_sound.stop = AsyncMock()
+        speech = Mock()
+        shutdown_started = asyncio.Event()
+        release_shutdown = asyncio.Event()
+
+        async def slow_stop() -> None:
+            shutdown_started.set()
+            await release_shutdown.wait()
+
+        speech.interrupt = AsyncMock(side_effect=slow_stop)
+        worker = CallWorker(
+            Config(),
+            object(),
+            object(),
+            thinking_sound_factory=lambda _level_callback: thinking_sound,
+        )
+        worker._speech = speech
+
+        task = asyncio.create_task(worker._handle_barge_in(controller))
+        worker._barge_in_task = task
+        await shutdown_started.wait()
+
+        controller.interrupt.assert_awaited_once_with()
+        cleanup = asyncio.create_task(worker._cancel_barge_in_task())
+        await asyncio.sleep(0)
+        self.assertFalse(cleanup.done())
+        release_shutdown.set()
+        await cleanup
+
+    async def test_triggered_cleanup_failure_is_not_silently_discarded(self) -> None:
+        worker = CallWorker(Config(), object(), object())
+
+        async def fail() -> None:
+            raise RuntimeError("restart failed")
+
+        worker._barge_in_triggered = True
+        worker._barge_in_task = asyncio.create_task(fail())
+
+        with self.assertRaisesRegex(RuntimeError, "restart failed"):
+            await worker._cancel_barge_in_task()
 
     async def test_honors_stop_requested_before_agent_setup(self) -> None:
         agent_factory = Mock()

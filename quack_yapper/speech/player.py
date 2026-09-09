@@ -25,6 +25,7 @@ class SoundDeviceAudioPlayer:
         self._level_callback = level_callback
         self._stream: Any | None = None
         self._lock = Lock()
+        self._io_lock = Lock()
 
     async def play(self, audio: AudioStream, /) -> None:
         iterator = aiter(audio)
@@ -47,9 +48,11 @@ class SoundDeviceAudioPlayer:
             self._stream = stream
         completed = False
         try:
-            stream.start()
+            if not await asyncio.to_thread(self._start_owned, stream):
+                return
             self._emit_level(first.pcm)
-            await asyncio.to_thread(stream.write, first.pcm)
+            if not await asyncio.to_thread(self._write_owned, stream, first.pcm):
+                return
             async for frame in iterator:
                 if (
                     frame.sample_rate != first.sample_rate
@@ -58,7 +61,8 @@ class SoundDeviceAudioPlayer:
                 ):
                     raise AudioPlaybackError("audio format changed during playback")
                 self._emit_level(frame.pcm)
-                await asyncio.to_thread(stream.write, frame.pcm)
+                if not await asyncio.to_thread(self._write_owned, stream, frame.pcm):
+                    return
             completed = True
         finally:
             with self._lock:
@@ -66,7 +70,7 @@ class SoundDeviceAudioPlayer:
                 if owned:
                     self._stream = None
             if owned:
-                await asyncio.to_thread(_close_stream, stream, not completed)
+                await asyncio.to_thread(self._close_serialized, stream, not completed)
             self._notify_level(0.0)
 
     async def stop(self) -> None:
@@ -74,8 +78,28 @@ class SoundDeviceAudioPlayer:
             stream = self._stream
             self._stream = None
         if stream is not None:
-            await asyncio.to_thread(_close_stream, stream, True)
+            await asyncio.to_thread(self._close_serialized, stream, True)
         self._notify_level(0.0)
+
+    def _start_owned(self, stream: Any) -> bool:
+        with self._io_lock:
+            with self._lock:
+                if self._stream is not stream:
+                    return False
+            stream.start()
+            return True
+
+    def _write_owned(self, stream: Any, pcm: bytes) -> bool:
+        with self._io_lock:
+            with self._lock:
+                if self._stream is not stream:
+                    return False
+            stream.write(pcm)
+            return True
+
+    def _close_serialized(self, stream: Any, abort: bool) -> None:
+        with self._io_lock:
+            _close_stream(stream, abort)
 
     def _emit_level(self, pcm: bytes) -> None:
         values = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0

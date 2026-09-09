@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import numpy as np
 
@@ -8,6 +9,8 @@ from quack_yapper.interfaces import AudioFrame, AudioPlayer
 from quack_yapper.speech.player import SoundDeviceAudioPlayer
 
 _SAMPLE_RATE = 22_050
+
+logger = logging.getLogger(__name__)
 
 
 class ThinkingSound:
@@ -24,7 +27,7 @@ class ThinkingSound:
         self._frame = _thinking_frame()
 
     async def start(self) -> None:
-        if self._task is None:
+        if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
@@ -37,9 +40,14 @@ class ThinkingSound:
             await asyncio.gather(task, return_exceptions=True)
 
     async def _run(self) -> None:
-        while True:
-            await self._player.play(_single_frame(self._frame))
-            await asyncio.sleep(self._interval_seconds)
+        try:
+            while True:
+                await self._player.play(_single_frame(self._frame))
+                await asyncio.sleep(self._interval_seconds)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Thinking sound playback is unavailable")
 
 
 def _thinking_frame() -> AudioFrame:

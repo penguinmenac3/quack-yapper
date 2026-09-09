@@ -36,6 +36,10 @@ ACP is used for delegated workers such as Devin. This avoids making the voice lo
 
 There is one conversation per user. Calls are temporary voice connections within it, not separate sessions or threads. Ending a call suspends voice interaction but does not reset history or stop background tasks.
 
+### Calls use application-lifetime actors
+
+Input, foreground-agent, TTS, and playback actors run until application shutdown and block on queues while idle. Call start and end are queue events rather than actor lifecycle boundaries. Each queue has one producer and one consumer. Its abort slot bypasses data capacity, optionally clears pending data, and can be awaited without consuming ordinary events. Playback finishes its current sentence after interruption; only completed `SentencePlayed` acknowledgements enter assistant history before `---interrupted---`.
+
 ### Dictation and calls share transcription
 
 The primary shared subsystem is:

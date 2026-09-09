@@ -169,6 +169,9 @@ class PiperSpeechSynthesizer:
     async def preload(self) -> None:
         await self._server.start()
 
+    async def synthesize_sentence(self, text: str) -> tuple[AudioFrame, ...]:
+        return _wav_frames(await self._server.synthesize(text))
+
     def synthesize(self, text: AsyncIterable[str], /) -> AsyncIterator[AudioFrame]:
         return self._synthesize(text)
 
@@ -188,7 +191,14 @@ class PiperSpeechSynthesizer:
             except Exception:
                 await output.put(PiperError("Piper speech synthesis failed"))
             finally:
-                await output.put(_END)
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    try:
+                        output.put_nowait(_END)
+                    except asyncio.QueueFull:
+                        pass
+                else:
+                    await output.put(_END)
 
         producer = asyncio.create_task(produce())
         try:
@@ -204,6 +214,10 @@ class PiperSpeechSynthesizer:
             if not producer.done():
                 producer.cancel()
             await asyncio.gather(producer, return_exceptions=True)
+
+    async def interrupt(self) -> None:
+        await self._server.stop()
+        await self._server.start()
 
     async def close(self) -> None:
         if self._owns_server:

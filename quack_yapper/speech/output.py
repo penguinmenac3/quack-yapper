@@ -61,12 +61,22 @@ class SpeechOutput:
                 self._playback = None
 
     async def stop(self) -> None:
+        await self._stop_playback(interrupt_synthesizer=False)
+
+    async def interrupt(self) -> None:
+        await self._stop_playback(interrupt_synthesizer=True)
+
+    async def _stop_playback(self, interrupt_synthesizer: bool) -> None:
         playback = self._playback
         self._text = None
         self._playback = None
-        await self._player.stop()
         if playback is not None and not playback.done():
             playback.cancel()
+        operations = [self._player.stop()]
+        interrupt = getattr(self._synthesizer, "interrupt", None)
+        if interrupt_synthesizer and interrupt is not None:
+            operations.append(interrupt())
+        await asyncio.gather(*operations)
         if playback is not None:
             await asyncio.gather(playback, return_exceptions=True)
 

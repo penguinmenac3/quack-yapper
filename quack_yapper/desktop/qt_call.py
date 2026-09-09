@@ -3,14 +3,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from threading import Lock
+from threading import Event, Lock
 from time import monotonic
 
 from PySide6.QtCore import QThread, Signal
 
 from quack_yapper.agents.quack_norris import QuackNorrisConversationAgent
 from quack_yapper.call import AssistantText, AssistantTurnEnd, CallController, UserTurnEnd
-from quack_yapper.composition import configured_call
+from quack_yapper.call_pipeline import CallPipeline, DEFAULT_GREETING
+from quack_yapper.composition import configured_call, configured_turn_source
 from quack_yapper.config import Config
 from quack_yapper.conversation import ConversationStore
 from quack_yapper.interfaces import ConversationAgent
@@ -67,6 +68,157 @@ class PiperPreloadWorker(QThread):
             self.preload_failed.emit("Piper voice preload failed")
 
 
+class CallPipelineWorker(QThread):
+    state_changed = Signal(str)
+    level_received = Signal(float)
+    speech_level_received = Signal(float)
+    call_failed = Signal(str)
+
+    def __init__(
+        self,
+        config: Config,
+        transcriber: FasterWhisperStreamingTranscriber,
+        conversation: ConversationStore,
+        server: PiperServer,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._config = config
+        self._transcriber = transcriber
+        self._conversation = conversation
+        self._server = server
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._pipeline: CallPipeline | None = None
+        self._ready = Event()
+        self._lock = Lock()
+        self._active = False
+        self._state = "idle"
+        self._calibration_active = False
+        self._output_level = 0.0
+        self._output_level_expires = 0.0
+
+    def run(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
+        synthesizer = PiperSpeechSynthesizer(
+            PiperSettings(self._config.tts.voice),
+            server=self._server,
+        )
+        player = SoundDeviceAudioPlayer(level_callback=self._on_speech_level)
+        thinking = _thinking_sound(self._on_cue_level)
+        turns = configured_turn_source(
+            self._config,
+            self._transcriber,
+            self.level_received.emit,
+            self._get_output_level,
+            self._is_interruption_active,
+            self._is_calibration_active,
+        )
+
+        def on_state(state: str) -> None:
+            with self._lock:
+                self._state = state
+                if state == "listening":
+                    self._calibration_active = False
+            if state == "thinking":
+                loop.create_task(thinking.start())
+            else:
+                loop.create_task(thinking.stop())
+            self.state_changed.emit(state)
+
+        self._pipeline = CallPipeline(
+            turns,
+            lambda: self._agent_factory(),
+            synthesizer,
+            player,
+            self._conversation,
+            DEFAULT_GREETING,
+            on_state,
+        )
+        self._ready.set()
+        try:
+            loop.run_forever()
+        except Exception:
+            logger.exception("Call pipeline failed")
+            self.call_failed.emit("Call pipeline failed")
+        finally:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.close()
+            self._loop = None
+            self._pipeline = None
+
+    def _agent_factory(self) -> ConversationAgent:
+        return QuackNorrisConversationAgent.from_global_config(
+            self._config.agent.model or None
+        )
+
+    def begin_call(self) -> None:
+        with self._lock:
+            self._active = True
+            self._calibration_active = True
+        self._submit("start_call")
+
+    def end_call(self) -> None:
+        with self._lock:
+            self._active = False
+        self._submit("end_call")
+
+    def call_active(self) -> bool:
+        with self._lock:
+            return self._active
+
+    def shutdown_runtime(self) -> None:
+        if not self.isRunning():
+            return
+        self._ready.wait(5)
+        loop, pipeline = self._loop, self._pipeline
+        if loop is not None and pipeline is not None:
+            future = asyncio.run_coroutine_threadsafe(pipeline.shutdown(), loop)
+            try:
+                future.result(timeout=10)
+            except Exception:
+                logger.warning("Call pipeline shutdown did not complete cleanly")
+            finally:
+                loop.call_soon_threadsafe(loop.stop)
+        self.wait()
+
+    def _submit(self, method: str) -> None:
+        self._ready.wait(5)
+        loop, pipeline = self._loop, self._pipeline
+        if loop is None or pipeline is None:
+            self.call_failed.emit("Call pipeline is unavailable")
+            return
+        asyncio.run_coroutine_threadsafe(getattr(pipeline, method)(), loop)
+
+    def _on_cue_level(self, level: float) -> None:
+        self._record_output_level(level)
+
+    def _on_speech_level(self, level: float) -> None:
+        self._record_output_level(level)
+        self.speech_level_received.emit(level)
+
+    def _record_output_level(self, level: float) -> None:
+        with self._lock:
+            if level > 0:
+                self._output_level = level
+                self._output_level_expires = monotonic() + 0.35
+
+    def _get_output_level(self) -> float:
+        with self._lock:
+            if monotonic() >= self._output_level_expires:
+                self._output_level = 0.0
+            return self._output_level
+
+    def _is_interruption_active(self) -> bool:
+        with self._lock:
+            return self._state in {"thinking", "speaking"} and not self._calibration_active
+
+    def _is_calibration_active(self) -> bool:
+        with self._lock:
+            return self._calibration_active
+
+
 class CallWorker(QThread):
     state_changed = Signal(str)
     level_received = Signal(float)
@@ -94,6 +246,7 @@ class CallWorker(QThread):
         self._controller: CallController | None = None
         self._speech: SpeechOutput | None = None
         self._barge_in_task: asyncio.Task[None] | None = None
+        self._barge_in_triggered = False
         self._output_level = 0.0
         self._output_level_expires = 0.0
         self._interruption_active = False
@@ -143,7 +296,7 @@ class CallWorker(QThread):
 
     async def _stop_call(self) -> None:
         self._set_interruption_active(False)
-        await self._cancel_barge_in_task()
+        await self._cancel_barge_in_task(force=True)
         try:
             await self._thinking_sound.stop()
             if self._speech is not None:
@@ -154,18 +307,23 @@ class CallWorker(QThread):
 
     async def _handle_barge_in(self, controller: CallController) -> None:
         await controller.wait_for_barge_in()
+        self._barge_in_triggered = True
+        await controller.interrupt()
         await self._thinking_sound.stop()
         if self._speech is not None:
-            await self._speech.stop()
-        await controller.interrupt()
+            await self._speech.interrupt()
 
-    async def _cancel_barge_in_task(self) -> None:
+    async def _cancel_barge_in_task(self, force: bool = False) -> None:
         task = self._barge_in_task
+        triggered = self._barge_in_triggered
         self._barge_in_task = None
-        if task is not None and not task.done():
+        self._barge_in_triggered = False
+        if task is not None and not task.done() and (force or not triggered):
             task.cancel()
         if task is not None:
-            await asyncio.gather(task, return_exceptions=True)
+            result = (await asyncio.gather(task, return_exceptions=True))[0]
+            if triggered and not force and isinstance(result, Exception):
+                raise result
 
     def run(self) -> None:
         loop = asyncio.new_event_loop()
@@ -181,7 +339,7 @@ class CallWorker(QThread):
             logger.exception("Voice call failed")
             self.call_failed.emit("Call failed. Check the Quack Norris model configuration.")
         finally:
-            loop.run_until_complete(self._cancel_barge_in_task())
+            loop.run_until_complete(self._cancel_barge_in_task(force=True))
             loop.run_until_complete(self._thinking_sound.stop())
             if self._speech is not None:
                 try:
@@ -223,6 +381,7 @@ class CallWorker(QThread):
                 self._set_interruption_active(True)
                 self.state_changed.emit("thinking")
                 await self._thinking_sound.start()
+                self._barge_in_triggered = False
                 self._barge_in_task = asyncio.create_task(self._handle_barge_in(controller))
             elif isinstance(event, AssistantText):
                 await self._thinking_sound.stop()

@@ -42,6 +42,31 @@ class _Agent:
         yield AgentText("there")
 
 
+class _TwoTurnSource(_TurnSource):
+    def __init__(self) -> None:
+        super().__init__()
+        self._turns = ["first", "interruption"]
+
+    async def capture_turn(self):
+        if self._turns:
+            yield self._turns.pop(0)
+        else:
+            await self.stopped.wait()
+
+
+class _InterruptibleAgent:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def respond(self, _messages):
+        self.calls += 1
+        if self.calls == 1:
+            yield AgentText("a long response")
+            await asyncio.Event().wait()
+        else:
+            yield AgentText("new answer")
+
+
 class CallControllerTests(unittest.IsolatedAsyncioTestCase):
     async def test_greets_each_call_and_persists_greeting(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -66,6 +91,25 @@ class CallControllerTests(unittest.IsolatedAsyncioTestCase):
                     CallBoundary("call_ended"),
                 ],
             )
+
+    async def test_answers_turn_after_interrupting_long_agent_response(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
+            agent = _InterruptibleAgent()
+            controller = CallController(_TwoTurnSource(), agent, store, greeting="")
+            responses = []
+
+            async for event in controller.run():
+                if isinstance(event, AssistantText):
+                    responses.append(event.text)
+                    if event.text == "a long response":
+                        await controller.interrupt()
+                if isinstance(event, AssistantTurnEnd) and event.text == "new answer":
+                    await controller.stop()
+
+            self.assertEqual(responses, ["a long response", "new answer"])
+            self.assertEqual(agent.calls, 2)
+            self.assertEqual(store.messages()[-1], ConversationMessage("assistant", "new answer"))
 
     async def test_interrupts_agent_without_ending_call(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

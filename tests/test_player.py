@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
+from threading import Event
 
 from quack_yapper.interfaces import AudioFrame
 from quack_yapper.speech.player import SoundDeviceAudioPlayer
@@ -31,6 +33,20 @@ class _Stream:
         self.closed = True
 
 
+class _BlockingStream(_Stream):
+    def __init__(self) -> None:
+        super().__init__()
+        self.write_started = Event()
+        self.release_write = Event()
+
+    def write(self, pcm: bytes) -> None:
+        self.write_started.set()
+        self.release_write.wait()
+        if self.closed:
+            raise RuntimeError("stream closed during write")
+        super().write(pcm)
+
+
 async def _audio(*frames: AudioFrame):
     for frame in frames:
         yield frame
@@ -59,6 +75,24 @@ class SoundDeviceAudioPlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(streams[0].closed)
         self.assertGreater(max(levels), 0)
         self.assertEqual(levels[-1], 0.0)
+
+    async def test_stop_waits_for_active_write_before_closing_stream(self) -> None:
+        stream = _BlockingStream()
+        player = SoundDeviceAudioPlayer(lambda **_options: stream)
+        playback = asyncio.create_task(
+            player.play(_audio(AudioFrame(b"\x00\x00", 22_050)))
+        )
+        await asyncio.to_thread(stream.write_started.wait)
+
+        stopping = asyncio.create_task(player.stop())
+        await asyncio.sleep(0.01)
+        self.assertFalse(stream.closed)
+        stream.release_write.set()
+
+        await stopping
+        await playback
+        self.assertTrue(stream.aborted)
+        self.assertTrue(stream.closed)
 
     async def test_rejects_format_changes(self) -> None:
         stream = _Stream()

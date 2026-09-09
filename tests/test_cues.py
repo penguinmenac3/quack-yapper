@@ -20,7 +20,20 @@ class _Player:
         self.stopped = True
 
 
+class _FailingPlayer(_Player):
+    async def play(self, _audio) -> None:
+        raise RuntimeError("audio device unavailable")
+
+
 class ThinkingSoundTests(unittest.IsolatedAsyncioTestCase):
+    async def test_playback_failure_does_not_escape_background_task(self) -> None:
+        sound = ThinkingSound(_FailingPlayer())
+
+        with self.assertLogs("quack_yapper.speech.cues", level="WARNING"):
+            await sound.start()
+            await asyncio.sleep(0)
+            await sound.stop()
+
     async def test_repeats_until_stopped(self) -> None:
         player = _Player()
         sound = ThinkingSound(player, interval_seconds=0.01)
