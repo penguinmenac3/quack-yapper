@@ -293,7 +293,7 @@ Piper is the first implementation, run as a separate GPL subprocess behind the r
 
 ### Echo and automatic barge-in
 
-Manual hotkey interruption comes first. Automatic voice interruption must avoid detecting Quack Yapper's own output as user speech. Bluetooth headset behavior may help but should not be assumed sufficient for every setup.
+`Ctrl+Shift+A` always ends the call. Interruption is triggered only by user speech. Each call starts with a fixed persisted assistant greeting while microphone input calibrates a smoothed playback-to-echo transfer. Later detection combines a 2x predicted-echo margin with hysteresis at 40% of the rolling 20-second accepted-speech peak to activate and 20% to sustain. Microphone audio captured during greeting calibration is excluded from the next user turn; a short pre-roll preserves genuine interruption onsets.
 
 ### Persistence format
 

@@ -15,6 +15,12 @@ class _TurnSource:
         self.calls = 0
         self.stopped = asyncio.Event()
 
+    async def prepare_turn(self) -> None:
+        pass
+
+    async def wait_for_speech(self) -> None:
+        await asyncio.Event().wait()
+
     async def capture_turn(self):
         self.calls += 1
         if self.calls == 1:
@@ -37,13 +43,54 @@ class _Agent:
 
 
 class CallControllerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_greets_each_call_and_persists_greeting(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
+            controller = CallController(_TurnSource(), _Agent(), store, greeting="Hello there.")
+            events = []
+
+            async for event in controller.run():
+                events.append(event)
+                if isinstance(event, AssistantTurnEnd):
+                    await controller.stop()
+
+            self.assertEqual(
+                events,
+                [AssistantText("Hello there."), AssistantTurnEnd("Hello there.")],
+            )
+            self.assertEqual(
+                store.records(),
+                [
+                    CallBoundary("call_started"),
+                    ConversationMessage("assistant", "Hello there."),
+                    CallBoundary("call_ended"),
+                ],
+            )
+
+    async def test_interrupts_agent_without_ending_call(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
+            controller = CallController(_TurnSource(), _Agent(), store, greeting="")
+            events = []
+
+            async for event in controller.run():
+                events.append(event)
+                if isinstance(event, UserTurnEnd):
+                    await controller.interrupt()
+                if isinstance(event, AssistantTurnEnd):
+                    self.assertTrue(controller.active)
+                    await controller.stop()
+
+            self.assertFalse(any(isinstance(event, AssistantText) for event in events))
+            self.assertEqual(store.messages(), [ConversationMessage("user", "hello")])
+
     async def test_runs_turn_and_preserves_continuous_history(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
             store.append(ConversationMessage("user", "Earlier"))
             turns = _TurnSource()
             agent = _Agent()
-            controller = CallController(turns, agent, store)
+            controller = CallController(turns, agent, store, greeting="")
             events = []
 
             async for event in controller.run():

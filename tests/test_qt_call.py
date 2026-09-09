@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -9,6 +10,12 @@ from quack_yapper.desktop.qt_call import CallWorker, PiperPreloadWorker
 
 
 class _Controller:
+    async def wait_for_barge_in(self) -> None:
+        await asyncio.Event().wait()
+
+    async def interrupt(self) -> None:
+        pass
+
     async def run(self):
         yield UserText("hello")
         yield UserTurnEnd("hello")
@@ -55,7 +62,7 @@ class CallWorkerTests(unittest.IsolatedAsyncioTestCase):
             object(),
             agent_factory=agent_factory,
             speech_factory=speech_factory,
-            thinking_sound_factory=lambda: thinking_sound,
+            thinking_sound_factory=lambda _level_callback: thinking_sound,
         )
         states = []
         completed = []
@@ -78,6 +85,28 @@ class CallWorkerTests(unittest.IsolatedAsyncioTestCase):
         speech.finish_response.assert_awaited_once_with()
         thinking_sound.start.assert_awaited_once_with()
         self.assertGreaterEqual(thinking_sound.stop.await_count, 1)
+
+    async def test_barge_in_stops_cue_and_speech_then_interrupts_agent(self) -> None:
+        controller = Mock()
+        controller.wait_for_barge_in = AsyncMock()
+        controller.interrupt = AsyncMock()
+        thinking_sound = Mock()
+        thinking_sound.stop = AsyncMock()
+        speech = Mock()
+        speech.stop = AsyncMock()
+        worker = CallWorker(
+            Config(),
+            object(),
+            object(),
+            thinking_sound_factory=lambda _level_callback: thinking_sound,
+        )
+        worker._speech = speech
+
+        await worker._handle_barge_in(controller)
+
+        thinking_sound.stop.assert_awaited_once_with()
+        speech.stop.assert_awaited_once_with()
+        controller.interrupt.assert_awaited_once_with()
 
     async def test_honors_stop_requested_before_agent_setup(self) -> None:
         agent_factory = Mock()

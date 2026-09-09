@@ -51,14 +51,33 @@ class ConfiguredDictationTests(unittest.TestCase):
         agent = object()
         conversation = object()
         levels = []
+        output_level = lambda: 0.5
+        interruption_active = lambda: True
+        calibration_active = lambda: False
 
-        controller = configured_call(config, transcriber, agent, conversation, levels.append)
+        controller = configured_call(
+            config,
+            transcriber,
+            agent,
+            conversation,
+            levels.append,
+            output_level,
+            interruption_active,
+            calibration_active,
+        )
 
         source_factory = turns_type.call_args.args[0]
         callback = lambda level: None
         self.assertIs(source_factory(callback), source_type.return_value)
         source_type.assert_called_once_with(device=7, level_callback=callback)
-        turns_type.assert_called_once_with(source_factory, transcriber, level_callback=levels.append)
+        turns_type.assert_called_once_with(
+            source_factory,
+            transcriber,
+            level_callback=levels.append,
+            output_level_provider=output_level,
+            interruption_active_provider=interruption_active,
+            calibration_active_provider=calibration_active,
+        )
         controller_type.assert_called_once_with(turns_type.return_value, agent, conversation)
         self.assertIs(controller, controller_type.return_value)
 

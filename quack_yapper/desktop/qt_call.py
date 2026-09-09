@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from threading import Lock
+from time import monotonic
 
 from PySide6.QtCore import QThread, Signal
 
@@ -20,6 +21,10 @@ from quack_yapper.speech.player import SoundDeviceAudioPlayer
 from quack_yapper.speech.transcriber import FasterWhisperStreamingTranscriber
 
 logger = logging.getLogger(__name__)
+
+
+def _thinking_sound(level_callback: Callable[[float], None]) -> ThinkingSound:
+    return ThinkingSound(SoundDeviceAudioPlayer(level_callback=level_callback))
 
 
 def _piper_speech_output(
@@ -76,7 +81,7 @@ class CallWorker(QThread):
         conversation: ConversationStore,
         agent_factory: Callable[[str | None], ConversationAgent] = QuackNorrisConversationAgent.from_global_config,
         speech_factory: Callable[[str, Callable[[float], None]], SpeechOutput] = _piper_speech_output,
-        thinking_sound_factory: Callable[[], ThinkingSound] = ThinkingSound,
+        thinking_sound_factory: Callable[[Callable[[float], None]], ThinkingSound] = _thinking_sound,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -85,12 +90,48 @@ class CallWorker(QThread):
         self._conversation = conversation
         self._agent_factory = agent_factory
         self._speech_factory = speech_factory
-        self._thinking_sound = thinking_sound_factory()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._controller: CallController | None = None
         self._speech: SpeechOutput | None = None
+        self._barge_in_task: asyncio.Task[None] | None = None
+        self._output_level = 0.0
+        self._output_level_expires = 0.0
+        self._interruption_active = False
+        self._calibration_active = True
         self._stop_requested = False
         self._lock = Lock()
+        self._thinking_sound = thinking_sound_factory(self._on_cue_level)
+
+    def _on_cue_level(self, level: float) -> None:
+        self._record_output_level(level)
+
+    def _on_speech_level(self, level: float) -> None:
+        self._record_output_level(level)
+        self.speech_level_received.emit(level)
+
+    def _record_output_level(self, level: float) -> None:
+        with self._lock:
+            if level > 0:
+                self._output_level = level
+                self._output_level_expires = monotonic() + 0.35
+
+    def _get_output_level(self) -> float:
+        with self._lock:
+            if monotonic() >= self._output_level_expires:
+                self._output_level = 0.0
+            return self._output_level
+
+    def _is_calibration_active(self) -> bool:
+        with self._lock:
+            return self._calibration_active
+
+    def _is_interruption_active(self) -> bool:
+        with self._lock:
+            return self._interruption_active
+
+    def _set_interruption_active(self, active: bool) -> None:
+        with self._lock:
+            self._interruption_active = active
 
     def request_stop(self) -> None:
         with self._lock:
@@ -101,6 +142,8 @@ class CallWorker(QThread):
             asyncio.run_coroutine_threadsafe(self._stop_call(), loop)
 
     async def _stop_call(self) -> None:
+        self._set_interruption_active(False)
+        await self._cancel_barge_in_task()
         try:
             await self._thinking_sound.stop()
             if self._speech is not None:
@@ -108,6 +151,21 @@ class CallWorker(QThread):
         finally:
             if self._controller is not None:
                 await self._controller.stop()
+
+    async def _handle_barge_in(self, controller: CallController) -> None:
+        await controller.wait_for_barge_in()
+        await self._thinking_sound.stop()
+        if self._speech is not None:
+            await self._speech.stop()
+        await controller.interrupt()
+
+    async def _cancel_barge_in_task(self) -> None:
+        task = self._barge_in_task
+        self._barge_in_task = None
+        if task is not None and not task.done():
+            task.cancel()
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
 
     def run(self) -> None:
         loop = asyncio.new_event_loop()
@@ -123,6 +181,7 @@ class CallWorker(QThread):
             logger.exception("Voice call failed")
             self.call_failed.emit("Call failed. Check the Quack Norris model configuration.")
         finally:
+            loop.run_until_complete(self._cancel_barge_in_task())
             loop.run_until_complete(self._thinking_sound.stop())
             if self._speech is not None:
                 try:
@@ -143,7 +202,7 @@ class CallWorker(QThread):
                 return
         self._speech = self._speech_factory(
             self._config.tts.voice,
-            self.speech_level_received.emit,
+            self._on_speech_level,
         )
         await self._speech.preload()
         controller = configured_call(
@@ -152,14 +211,19 @@ class CallWorker(QThread):
             self._agent_factory(self._config.agent.model or None),
             self._conversation,
             level_callback=self.level_received.emit,
+            output_level_provider=self._get_output_level,
+            interruption_active_provider=self._is_interruption_active,
+            calibration_active_provider=self._is_calibration_active,
         )
         with self._lock:
             self._controller = controller
         self.state_changed.emit("listening")
         async for event in controller.run():
             if isinstance(event, UserTurnEnd):
+                self._set_interruption_active(True)
                 self.state_changed.emit("thinking")
                 await self._thinking_sound.start()
+                self._barge_in_task = asyncio.create_task(self._handle_barge_in(controller))
             elif isinstance(event, AssistantText):
                 await self._thinking_sound.stop()
                 self.state_changed.emit("speaking")
@@ -167,5 +231,9 @@ class CallWorker(QThread):
             elif isinstance(event, AssistantTurnEnd):
                 await self._thinking_sound.stop()
                 await self._speech.finish_response()
+                await self._cancel_barge_in_task()
+                with self._lock:
+                    self._calibration_active = False
+                self._set_interruption_active(False)
                 self.state_changed.emit("listening")
         self.call_completed.emit()

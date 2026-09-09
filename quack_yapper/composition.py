@@ -36,12 +36,18 @@ def configured_call(
     agent: ConversationAgent,
     conversation: ConversationStore,
     level_callback: Callable[[float], None] | None = None,
+    output_level_provider: Callable[[], float] = lambda: 0.0,
+    interruption_active_provider: Callable[[], bool] = lambda: False,
+    calibration_active_provider: Callable[[], bool] = lambda: False,
 ) -> CallController:
     device_index = _configured_device_index(config)
     turns = EndpointedUserTurnSource(
         lambda callback: SoundDeviceAudioSource(device=device_index, level_callback=callback),
         transcriber,
         level_callback=level_callback,
+        output_level_provider=output_level_provider,
+        interruption_active_provider=interruption_active_provider,
+        calibration_active_provider=calibration_active_provider,
     )
     return CallController(turns, agent, conversation)
 

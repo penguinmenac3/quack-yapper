@@ -58,13 +58,29 @@ class QuackNorrisConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(adapter._model, "preferred/model")
 
     @patch("quack_yapper.agents.quack_norris.LLM")
-    def test_loads_default_model_from_quack_norris_config(self, llm) -> None:
-        llm.default_model.return_value = "ollama/test"
-
+    def test_defers_default_model_setup_to_response_loop(self, llm) -> None:
         adapter = QuackNorrisConversationAgent.from_global_config()
 
+        llm.setup.assert_not_called()
+        self.assertIsNone(adapter._model)
+        self.assertTrue(adapter._manage_llm)
+
+    @patch("quack_yapper.agents.quack_norris.LLM")
+    async def test_closes_managed_provider_client_before_response_loop_ends(self, llm) -> None:
+        client = SimpleNamespace(close=AsyncMock())
+        llm._groups = {"ollama": [(SimpleNamespace(_client=client), None)]}
+        llm.default_model.return_value = "ollama/test"
+
+        async def agent_fn(**kwargs):
+            await kwargs["on_output"](TextOutput("hello"))
+            return "hello"
+
+        adapter = QuackNorrisConversationAgent(None, agent_fn=agent_fn, manage_llm=True)
+        chunks = [event.text async for event in adapter.respond((ConversationMessage("user", "Hi"),))]
+
+        self.assertEqual(chunks, ["hello"])
         llm.setup.assert_called_once_with()
-        self.assertEqual(adapter._model, "ollama/test")
+        client.close.assert_awaited_once_with()
 
     @patch("quack_yapper.agents.quack_norris.LLM")
     async def test_discovers_dynamic_models(self, llm) -> None:
@@ -97,16 +113,6 @@ class QuackNorrisConversationAgentTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(options, ("default/model", ["default/model", "ollama/qwen3:14b"]))
         self.assertEqual(llm.refresh_available_models.await_count, 2)
-
-    @patch("quack_yapper.agents.quack_norris.LLM")
-    def test_lists_configured_models_and_default(self, llm) -> None:
-        llm.default_model.return_value = "default/model"
-        llm.available_models.return_value = ["a/model", "default/model"]
-
-        options = QuackNorrisConversationAgent.model_options()
-
-        self.assertEqual(options, ("default/model", ["a/model", "default/model"]))
-        llm.setup.assert_called_once_with()
 
 
 if __name__ == "__main__":

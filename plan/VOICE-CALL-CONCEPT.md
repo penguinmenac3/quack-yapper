@@ -257,15 +257,17 @@ Each speech-synthesizer implementation owns its phrase segmentation because usef
 
 The first implementation uses a persistent Piper subprocess with a preloaded selectable voice. The application communicates with Piper over localhost, validates returned WAV audio, and streams PCM through a separate cancellable player.
 
+Every call begins with a fixed assistant greeting. Its playback provides a repeatable reference for smoothing the speaker-to-microphone echo transfer, and the greeting is stored after the call boundary in continuous history.
+
 When the user interrupts:
 
 ```text
-User begins speaking or presses interrupt
+Sustained user speech exceeds rolling-volume and 2x echo thresholds
         ├── stop current and queued TTS
         ├── cancel remaining model generation
         ├── preserve partial assistant output
         ├── append ---interrupted---
-        └── begin the next user turn
+        └── use buffered speech as the next user turn
 ```
 
 Cancellation depends on the current boundary:
@@ -280,7 +282,7 @@ Cancellation depends on the current boundary:
 
 Foreground tools should be short and transactional. `delegate_task`, for example, persists the request, starts an ACP session, attaches its supervisor, and returns a handle. It does not wait for the work to complete.
 
-Initially interruption may use a hotkey. Automatic voice barge-in follows after the basic pipeline is reliable and playback echo can be handled safely.
+`Ctrl+Shift+A` always ends the call. Interruption is voice-driven and requires no separate control.
 
 Once interruption and the speech barrier work, speculative responsiveness is largely an endpoint configuration. A shorter silence timeout starts the foreground response sooner. If the user was only pausing, they interrupt the partial response and continue.
 

@@ -8,6 +8,7 @@ from quack_yapper.conversation import CallBoundary, ConversationStore
 from quack_yapper.interfaces import AgentText, ConversationAgent, ConversationMessage, UserTurnSource
 
 _INTERRUPTED = "---interrupted---"
+_GREETING = "Hi there! Hope you are doing well. I am ready for your tasks."
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,12 +40,15 @@ class CallController:
         turn_source: UserTurnSource,
         agent: ConversationAgent,
         conversation: ConversationStore,
+        greeting: str = _GREETING,
     ) -> None:
         self._turn_source = turn_source
         self._agent = agent
         self._conversation = conversation
+        self._greeting = greeting
         self._active = False
         self._stop_event = asyncio.Event()
+        self._interrupt_event = asyncio.Event()
 
     @property
     def active(self) -> bool:
@@ -62,6 +66,11 @@ class CallController:
         try:
             self._conversation.append(CallBoundary("call_started"))
             started = True
+            await self._turn_source.prepare_turn()
+            if self._greeting:
+                self._conversation.append(ConversationMessage("assistant", self._greeting))
+                yield AssistantText(self._greeting)
+                yield AssistantTurnEnd(self._greeting)
             while self._active:
                 user_chunks: list[str] = []
                 async for text in self._turn_source.capture_turn():
@@ -75,6 +84,8 @@ class CallController:
                 if not user_text.strip():
                     continue
                 self._conversation.append(ConversationMessage("user", user_text))
+                await self._turn_source.prepare_turn()
+                self._interrupt_event.clear()
                 yield UserTurnEnd(user_text)
 
                 assistant_chunks: list[str] = []
@@ -88,6 +99,13 @@ class CallController:
                             ConversationMessage("assistant", f"{assistant_text}\n{_INTERRUPTED}")
                         )
                     break
+                if self._interrupt_event.is_set():
+                    if assistant_text:
+                        self._conversation.append(
+                            ConversationMessage("assistant", f"{assistant_text}\n{_INTERRUPTED}")
+                        )
+                    yield AssistantTurnEnd(assistant_text)
+                    continue
                 if assistant_text:
                     self._conversation.append(ConversationMessage("assistant", assistant_text))
                 yield AssistantTurnEnd(assistant_text)
@@ -98,6 +116,12 @@ class CallController:
                 self._active = False
                 if started:
                     self._conversation.append(CallBoundary("call_ended"))
+
+    async def wait_for_barge_in(self) -> None:
+        await self._turn_source.wait_for_speech()
+
+    async def interrupt(self) -> None:
+        self._interrupt_event.set()
 
     async def stop(self) -> None:
         self._active = False
@@ -110,14 +134,15 @@ class CallController:
     ) -> AsyncIterator[AgentText]:
         stream = self._agent.respond(messages)
         stop_waiter = asyncio.create_task(self._stop_event.wait())
+        interrupt_waiter = asyncio.create_task(self._interrupt_event.wait())
         try:
             while True:
                 next_event = asyncio.create_task(anext(stream))
                 done, _ = await asyncio.wait(
-                    {next_event, stop_waiter},
+                    {next_event, stop_waiter, interrupt_waiter},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
-                if stop_waiter in done:
+                if stop_waiter in done or interrupt_waiter in done:
                     next_event.cancel()
                     await asyncio.gather(next_event, return_exceptions=True)
                     close = getattr(stream, "aclose", None)
@@ -129,6 +154,7 @@ class CallController:
                 except StopAsyncIteration:
                     return
         finally:
-            if not stop_waiter.done():
-                stop_waiter.cancel()
-            await asyncio.gather(stop_waiter, return_exceptions=True)
+            for waiter in (stop_waiter, interrupt_waiter):
+                if not waiter.done():
+                    waiter.cancel()
+            await asyncio.gather(stop_waiter, interrupt_waiter, return_exceptions=True)

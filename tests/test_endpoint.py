@@ -2,7 +2,44 @@ from __future__ import annotations
 
 import unittest
 
-from quack_yapper.speech.endpoint import SilenceEndpoint
+from quack_yapper.speech.endpoint import BargeInDetector, SilenceEndpoint
+
+
+class BargeInDetectorTests(unittest.TestCase):
+    def test_rejects_calibrated_echo_and_accepts_louder_speech(self) -> None:
+        detector = BargeInDetector(hold_seconds=0.2, echo_smoothing=1.0)
+
+        self.assertFalse(
+            detector.feed(
+                0.2,
+                output_level=0.5,
+                interruption_active=True,
+                calibration_active=True,
+                now=0.0,
+            )
+        )
+        self.assertFalse(detector.feed(0.2, output_level=0.5, interruption_active=True, now=0.5))
+        self.assertFalse(detector.feed(0.6, output_level=0.5, interruption_active=True, now=1.0))
+        self.assertFalse(detector.feed(0.6, output_level=0.5, interruption_active=True, now=1.1))
+        self.assertTrue(detector.feed(0.6, output_level=0.5, interruption_active=True, now=1.21))
+
+    def test_uses_rolling_peak_fractions_for_activation_and_sustain(self) -> None:
+        detector = BargeInDetector(hold_seconds=0.2)
+        detector.feed(1.0, 0.0, interruption_active=False, now=0.0)
+        detector.reset()
+
+        self.assertFalse(detector.feed(0.3, 0.0, interruption_active=True, now=1.0))
+        self.assertFalse(detector.feed(0.5, 0.0, interruption_active=True, now=2.0))
+        self.assertTrue(detector.feed(0.25, 0.0, interruption_active=True, now=2.21))
+
+    def test_requires_more_volume_during_thinking_than_normal_listening(self) -> None:
+        interrupting = BargeInDetector(hold_seconds=0.1)
+        listening = BargeInDetector(hold_seconds=0.1)
+
+        self.assertFalse(interrupting.feed(0.1, 0.0, interruption_active=True, now=0.0))
+        self.assertFalse(interrupting.feed(0.1, 0.0, interruption_active=True, now=0.2))
+        self.assertFalse(listening.feed(0.1, 0.0, interruption_active=False, now=0.0))
+        self.assertTrue(listening.feed(0.1, 0.0, interruption_active=False, now=0.1))
 
 
 class SilenceEndpointTests(unittest.TestCase):

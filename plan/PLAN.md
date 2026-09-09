@@ -351,20 +351,16 @@ Allow the user to stop Quack Yapper naturally and ensure no action executes befo
 
 ### Work
 
-#### Manual interruption first
+#### Automatic voice interruption
 
-- Treat a hotkey during agent speech as an immediate interruption.
-- Stop current playback and clear queued TTS immediately.
-- Cancel remaining model generation.
+- Reserve `Ctrl+Shift+A` exclusively for ending the call; require no interruption hotkey.
+- Start every call with a fixed persisted greeting and use its playback as an echo-calibration reference.
+- Keep microphone capture running during thinking and playback while withholding audio from transcription until user speech is detected.
+- Smooth the learned playback-to-microphone echo transfer and require 2x the predicted echo level for interruption.
+- Use 40% of the rolling 20-second accepted-speech peak to activate and 20% to sustain detection.
+- Stop current playback, clear queued TTS, and cancel remaining model generation when genuine user speech is detected.
+- Preserve a short microphone pre-roll so the interrupting utterance becomes the next user turn without losing its first words.
 - Preserve generated partial text with `---interrupted---` in history.
-- Begin or prepare the next user turn without ending the call.
-
-#### Automatic barge-in later in the phase
-
-- Continue or resume microphone monitoring during agent playback.
-- Detect genuine user speech without reacting to Quack Yapper's own playback.
-- Use headset behavior, playback reference audio, or echo-handling capabilities as appropriate.
-- Keep hotkey interruption as a reliable fallback.
 
 #### Speech barrier
 
@@ -389,9 +385,9 @@ Foreground tools must be fast and transactional. Long-running work must detach i
 
 ### Acceptance criteria
 
-- A hotkey stops audible speech without noticeable delay.
+- Sustained user speech stops audible agent output without noticeable delay.
 - The partial assistant response is validly represented in history.
-- Automatic speech interruption works in at least the supported headset setup before becoming the default.
+- Automatic speech interruption rejects calibrated speaker echo and works with both headset and speaker setups.
 - No queued action executes when the user interrupts before hearing its preamble.
 - An interrupted call can continue with another user turn.
 
@@ -643,7 +639,6 @@ The following are not prerequisites for the first useful release:
 
 - wake words;
 - mobile voice client;
-- automatic voice barge-in before manual interruption works;
 - speculative side-effecting tool execution;
 - global supervisor agent;
 - database or message broker;

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
@@ -26,47 +27,50 @@ class ConversationAgentError(RuntimeError):
 class QuackNorrisConversationAgent:
     def __init__(
         self,
-        model: str,
+        model: str | None,
         system_prompt: str = _SYSTEM_PROMPT,
         agent_fn: Any = agent,
+        manage_llm: bool = False,
     ) -> None:
-        if not model:
+        if not model and not manage_llm:
             raise ValueError("model must not be empty")
         self._model = model
         self._system_prompt = system_prompt
         self._agent_fn = agent_fn
+        self._manage_llm = manage_llm
 
     @classmethod
     def from_global_config(cls, preferred_model: str | None = None) -> QuackNorrisConversationAgent:
-        LLM.setup()
-        model = preferred_model or LLM.default_model()
-        if not model:
-            raise ConversationAgentError("Quack Norris has no default model configured")
-        return cls(model)
-
-    @staticmethod
-    def model_options() -> tuple[str | None, list[str]]:
-        LLM.setup()
-        return LLM.default_model(), [model for model in LLM.available_models() if _is_chat_model(model)]
+        return cls(preferred_model, manage_llm=True)
 
     @staticmethod
     async def discover_model_options() -> tuple[str | None, list[str]]:
         LLM.setup()
-        configured_models = LLM.available_models()
-        discovered_models = await LLM.refresh_available_models(force=True)
-        dynamic_groups = {config.group for config in LLM.configs() if config.models is None}
-        if any(
-            not any(model.startswith(f"{group}/") for model in discovered_models)
-            for group in dynamic_groups
-        ):
+        try:
+            configured_models = LLM.available_models()
             discovered_models = await LLM.refresh_available_models(force=True)
-        models = sorted(set(configured_models) | set(discovered_models), key=str.casefold)
-        return LLM.default_model(), [model for model in models if _is_chat_model(model)]
+            dynamic_groups = {config.group for config in LLM.configs() if config.models is None}
+            if any(
+                not any(model.startswith(f"{group}/") for model in discovered_models)
+                for group in dynamic_groups
+            ):
+                discovered_models = await LLM.refresh_available_models(force=True)
+            models = sorted(set(configured_models) | set(discovered_models), key=str.casefold)
+            return LLM.default_model(), [model for model in models if _is_chat_model(model)]
+        finally:
+            await _close_llm_clients()
 
     def respond(self, messages: Sequence[ConversationMessage], /) -> AsyncIterator[AgentText]:
         return self._respond(messages)
 
     async def _respond(self, messages: Sequence[ConversationMessage]) -> AsyncIterator[AgentText]:
+        if self._manage_llm:
+            LLM.setup()
+        model = self._model or LLM.default_model()
+        if not model:
+            if self._manage_llm:
+                await _close_llm_clients()
+            raise ConversationAgentError("Quack Norris has no default model configured")
         history = [
             UserMessage(content=message.content)
             if message.role == "user"
@@ -84,7 +88,7 @@ class QuackNorrisConversationAgent:
         async def run() -> None:
             try:
                 await self._agent_fn(
-                    model=self._model,
+                    model=model,
                     system_prompt=self._system_prompt,
                     tools=[],
                     chat_history=history,
@@ -110,6 +114,27 @@ class QuackNorrisConversationAgent:
             if not task.done():
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            if self._manage_llm:
+                await _close_llm_clients()
+
+
+async def _close_llm_clients() -> None:
+    seen: set[int] = set()
+    for providers in LLM._groups.values():
+        for provider, _models in providers:
+            client = getattr(provider, "_client", None)
+            if client is None or id(client) in seen:
+                continue
+            seen.add(id(client))
+            close = getattr(client, "close", None) or getattr(client, "aclose", None)
+            if close is None:
+                continue
+            try:
+                result = close()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                pass
 
 
 def _is_chat_model(model: str) -> bool:
