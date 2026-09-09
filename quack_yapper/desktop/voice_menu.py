@@ -6,7 +6,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QLocale, QThread, Signal
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import QMenu
 
@@ -15,6 +15,42 @@ from quack_yapper.config import Config, TTSConfig, save_tts_config
 logger = logging.getLogger(__name__)
 
 _SAFE_VOICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_VOICE_PARTS = re.compile(
+    r"^(?P<language>[a-z]{2})(?:_(?P<territory>[A-Z]{2}))?-(?P<speaker>.+)-(?P<quality>x_low|low|medium|high)$"
+)
+_QUALITY_RANK = {"x_low": 0, "low": 1, "medium": 2, "high": 3}
+
+
+def _highest_quality_per_language(voices: set[str]) -> list[str]:
+    parsed = [(voice, match) for voice in voices if (match := _VOICE_PARTS.fullmatch(voice))]
+    best: dict[str, int] = {}
+    for _voice, match in parsed:
+        language = match.group("language")
+        best[language] = max(best.get(language, -1), _QUALITY_RANK[match.group("quality")])
+    return sorted(
+        (
+            voice
+            for voice, match in parsed
+            if _QUALITY_RANK[match.group("quality")] == best[match.group("language")]
+        ),
+        key=str.casefold,
+    )
+
+
+def _voice_labels(voice: str) -> tuple[str, str]:
+    match = _VOICE_PARTS.fullmatch(voice)
+    if match is None:
+        return "Other", voice
+    locale_name = match.group("language")
+    territory = match.group("territory")
+    if territory:
+        locale_name += f"_{territory}"
+    locale = QLocale(locale_name)
+    language = QLocale.languageToString(locale.language())
+    speaker = match.group("speaker").replace("_", " ").title()
+    quality = match.group("quality").replace("_", " ")
+    details = ", ".join(part for part in (territory, quality) if part)
+    return language, f"{speaker} ({details})"
 
 
 class VoiceDiscoveryWorker(QThread):
@@ -30,13 +66,12 @@ class VoiceDiscoveryWorker(QThread):
                 timeout=30,
                 check=True,
             )
-            voices = sorted(
+            voices = _highest_quality_per_language(
                 {
                     line.strip()
                     for line in result.stdout.splitlines()
                     if _SAFE_VOICE.fullmatch(line.strip())
-                },
-                key=str.casefold,
+                }
             )
             if not voices or len(voices) > 1000:
                 raise ValueError
@@ -55,6 +90,7 @@ class VoiceMenu(QMenu):
         self._config = config
         self._is_busy = is_busy
         self._group: QActionGroup | None = None
+        self._submenus: list[QMenu] = []
         self._voices: list[str] = []
         self._loading = False
         self._load_failed = False
@@ -76,6 +112,7 @@ class VoiceMenu(QMenu):
 
     def _render(self) -> None:
         self.clear()
+        self._submenus = []
         if self._group is not None:
             self._group.deleteLater()
         self._group = QActionGroup(self)
@@ -91,10 +128,19 @@ class VoiceMenu(QMenu):
             return
         enabled = not self._is_busy()
         selected = self._config.tts.voice
-        if selected not in self._voices:
-            self._add_voice(selected, selected, enabled)
-        for voice in self._voices:
-            self._add_voice(voice, voice, enabled)
+        voices = list(self._voices)
+        if selected not in voices:
+            voices.append(selected)
+        grouped: dict[str, list[tuple[str, str]]] = {}
+        for voice in voices:
+            language, speaker = _voice_labels(voice)
+            grouped.setdefault(language, []).append((speaker, voice))
+        for language in sorted(grouped, key=str.casefold):
+            submenu = self.addMenu(language)
+            self._submenus.append(submenu)
+            submenu.setEnabled(enabled)
+            for speaker, voice in sorted(grouped[language], key=lambda item: item[0].casefold()):
+                self._add_voice(submenu, speaker, voice, enabled)
 
     def _on_voices_loaded(self, voices: list[str]) -> None:
         self._voices = voices
@@ -116,8 +162,8 @@ class VoiceMenu(QMenu):
         if self._discovery is not None and self._discovery.isRunning():
             self._discovery.wait()
 
-    def _add_voice(self, label: str, voice: str, enabled: bool) -> None:
-        action = self.addAction(label)
+    def _add_voice(self, menu: QMenu, label: str, voice: str, enabled: bool) -> None:
+        action = menu.addAction(label)
         action.setCheckable(True)
         action.setChecked(self._config.tts.voice == voice)
         action.setEnabled(enabled)

@@ -12,6 +12,13 @@ from quack_yapper.config import Config
 from quack_yapper.desktop.agent_model_menu import AgentModelMenu
 
 
+def _submenus(menu: AgentModelMenu) -> dict[str, set[str]]:
+    return {
+        submenu.title(): {action.text() for action in submenu.actions()}
+        for submenu in menu._submenus
+    }
+
+
 class AgentModelMenuTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -26,14 +33,18 @@ class AgentModelMenuTests(unittest.TestCase):
 
         actions = {action.text(): action for action in menu.actions() if action.isCheckable()}
         self.assertIn("Quack Norris default (default/model)", actions)
-        self.assertTrue(actions["a/model"].isChecked())
+        self.assertEqual(_submenus(menu), {"A": {"model"}, "Default": {"model"}})
+        provider = next(submenu for submenu in menu._submenus if submenu.title() == "A")
+        self.assertTrue(provider.actions()[0].isChecked())
 
     def test_disables_switching_while_busy(self) -> None:
         menu = AgentModelMenu(Config(), lambda: True)
 
         menu._on_models_loaded("default/model", ["a/model"])
 
-        self.assertTrue(all(not action.isEnabled() for action in menu.actions() if action.isCheckable()))
+        selectable = [action for action in menu.actions() if action.isCheckable()]
+        selectable.extend(action for submenu in menu._submenus for action in submenu.actions())
+        self.assertTrue(all(not action.isEnabled() for action in selectable))
 
     @patch("quack_yapper.desktop.agent_model_menu.ModelDiscoveryWorker")
     def test_shows_only_loading_until_discovery_completes(self, discovery) -> None:
@@ -49,8 +60,7 @@ class AgentModelMenuTests(unittest.TestCase):
 
         menu._on_models_loaded("default/model", ["default/model", "ollama/qwen3:14b"])
 
-        labels = {action.text() for action in menu.actions()}
-        self.assertIn("ollama/qwen3:14b", labels)
+        self.assertIn("qwen3:14b", _submenus(menu)["Ollama"])
 
     @patch("quack_yapper.desktop.agent_model_menu.save_agent_config")
     def test_persists_model_before_updating_live_config(self, save_config) -> None:

@@ -37,6 +37,7 @@ class AgentModelMenu(QMenu):
         self._config = config
         self._is_busy = is_busy
         self._group: QActionGroup | None = None
+        self._submenus: list[QMenu] = []
         self._default_model: str | None = None
         self._models: list[str] = []
         self._loading = False
@@ -59,6 +60,7 @@ class AgentModelMenu(QMenu):
 
     def _render(self) -> None:
         self.clear()
+        self._submenus = []
         if self._group is not None:
             self._group.deleteLater()
         self._group = QActionGroup(self)
@@ -78,9 +80,20 @@ class AgentModelMenu(QMenu):
             if self._default_model
             else "Quack Norris default"
         )
-        self._add_model(default_label, "", enabled)
+        self._add_model(self, default_label, "", enabled)
+        providers: dict[str, list[tuple[str, str]]] = {}
         for model in self._models:
-            self._add_model(model, model, enabled)
+            provider, separator, name = model.partition("/")
+            if not separator:
+                provider, name = "Other", model
+            providers.setdefault(provider, []).append((name, model))
+        for provider in sorted(providers, key=str.casefold):
+            label = provider.replace("_", " ").replace("-", " ").title()
+            submenu = self.addMenu(label)
+            self._submenus.append(submenu)
+            submenu.setEnabled(enabled)
+            for name, model in sorted(providers[provider], key=lambda item: item[0].casefold()):
+                self._add_model(submenu, name, model, enabled)
         preferred = self._config.agent.model
         if preferred and preferred not in self._models:
             self.addSeparator()
@@ -108,8 +121,8 @@ class AgentModelMenu(QMenu):
         if self._discovery is not None and self._discovery.isRunning():
             self._discovery.wait()
 
-    def _add_model(self, label: str, model: str, enabled: bool) -> None:
-        action = self.addAction(label)
+    def _add_model(self, menu: QMenu, label: str, model: str, enabled: bool) -> None:
+        action = menu.addAction(label)
         action.setCheckable(True)
         action.setChecked(self._config.agent.model == model)
         action.setEnabled(enabled)
