@@ -146,7 +146,7 @@ class CallControllerTests(unittest.IsolatedAsyncioTestCase):
                 [type(event) for event in events],
                 [UserText, UserTurnEnd, AssistantText, AssistantText, AssistantTurnEnd],
             )
-            self.assertEqual([message.content for message in agent.histories[0]], ["Earlier", "hello"])
+            self.assertEqual([message.content for message in agent.histories[0]], ["Earlier hello"])
             self.assertEqual(
                 store.records(),
                 [

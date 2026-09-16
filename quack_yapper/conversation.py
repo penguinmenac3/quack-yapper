@@ -60,7 +60,23 @@ class ConversationStore:
         return records
 
     def messages(self) -> list[ConversationMessage]:
-        return [record for record in self.records() if isinstance(record, ConversationMessage)]
+        messages: list[ConversationMessage] = []
+        for record in self.records():
+            if not isinstance(record, ConversationMessage):
+                continue
+            if record.role == "assistant" and "---interrupted---" in record.content:
+                content = record.content.replace("---interrupted---", "").strip()
+                if not content:
+                    continue
+                record = ConversationMessage("assistant", content)
+            if record.role == "user" and messages and messages[-1].role == "user":
+                previous = messages[-1]
+                messages[-1] = ConversationMessage(
+                    "user", f"{previous.content.rstrip()} {record.content.lstrip()}"
+                )
+            else:
+                messages.append(record)
+        return messages
 
     def append(self, record: ConversationRecord) -> None:
         payload = (

@@ -38,7 +38,7 @@ There is one conversation per user. Calls are temporary voice connections within
 
 ### Calls use application-lifetime actors
 
-Input, foreground-agent, TTS, and playback actors run until application shutdown and block on queues while idle. Call start and end are queue events rather than actor lifecycle boundaries. Each queue has one producer and one consumer. Its abort slot bypasses data capacity, optionally clears pending data, and can be awaited without consuming ordinary events. Playback finishes its current sentence after interruption; only completed `SentencePlayed` acknowledgements enter assistant history before `---interrupted---`.
+Input, foreground-agent, TTS, and playback actors run until application shutdown and block on queues while idle. Call start and end are queue events rather than actor lifecycle boundaries. Each queue has one producer and one consumer. Its abort slot bypasses data capacity, optionally clears pending data, and can be awaited without consuming ordinary events. Playback finishes its current sentence after a brief interruption, but stops it when overlapping user speech lasts 1.5 seconds. Only completed `SentencePlayed` acknowledgements enter assistant history. Interrupting segments are deferred until the playback boundary, combined into one user message, and represented by one `(interrupting)` prefix.
 
 ### Dictation and calls share transcription
 
@@ -48,7 +48,7 @@ The primary shared subsystem is:
 audio capture → VAD/chunking → incremental Whisper → transcript assembly
 ```
 
-Dictation explicitly stops and inserts the transcript. Conversation mode uses a longer silence to finalize each user turn and invoke the local foreground agent.
+Dictation explicitly stops and inserts the transcript. Conversation mode uses an aggressive configurable silence endpoint, currently 450 ms, to finalize each user turn and invoke the local foreground agent.
 
 ### Transcription must be pipelined
 
@@ -70,11 +70,7 @@ Keep the audio callback non-blocking and the in-memory queue bounded, but do not
 
 Once interruption works, conversation endpoint timing can be aggressive. If Quack Yapper mistakenly begins responding during a thoughtful pause, the user can continue speaking and interrupt it, as in a human conversation.
 
-Partial assistant output is retained with:
-
-```text
----interrupted---
-```
+Only assistant sentences that completed playback are retained. If playback had started, the next user message is prefixed with `(interrupting)`. A speculative response cancelled before first PCM remains invisible.
 
 ### Speech may speculate; actions may not
 
@@ -242,7 +238,7 @@ Use `TextOutput` for both live UI text and TTS phrase assembly.
 
 ### Existing cancellation behavior
 
-During model streaming, `asyncio.CancelledError` causes the core to append `---interrupted---` to partial assistant text and store a valid assistant message. This behavior already has tests.
+During model streaming, Quack Norris may internally mark cancelled output with `---interrupted---`. Quack Yapper does not persist new markers and strips legacy markers from the conversation view sent back to the LLM.
 
 During tool execution, current cancellation marks the current and remaining tool calls as interrupted and returns. It does not let an arbitrary long-running tool finish in the background. Avoid depending on a change to this behavior initially by keeping foreground tools short and detaching background work quickly.
 
@@ -289,7 +285,7 @@ Tentative hypotheses remain private to the transcriber. Consumers receive an asy
 
 ### Endpoint timing
 
-Start conservatively. Tune with measured interruptions and user experience. Keep separate settings for transcript chunking and conversation turn completion.
+Conversation turn completion currently uses 450 ms of silence and remains separate from dictation chunking. If speech resumes before any assistant sentence is heard, no assistant interruption record is written and consecutive user records are merged into one logical message.
 
 ### Text-to-speech engine
 

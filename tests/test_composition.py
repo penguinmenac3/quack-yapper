@@ -73,6 +73,7 @@ class ConfiguredDictationTests(unittest.TestCase):
         turns_type.assert_called_once_with(
             source_factory,
             transcriber,
+            silence_seconds=0.45,
             level_callback=levels.append,
             output_level_provider=output_level,
             interruption_active_provider=interruption_active,

@@ -27,6 +27,7 @@ class HotkeyConfigTests(unittest.TestCase):
         self.assertEqual(config.hotkeys.toggle_call, "ctrl+shift+a")
         self.assertEqual(config.agent.model, "")
         self.assertEqual(config.tts.voice, "michael")
+        self.assertEqual(config.conversation.end_of_turn_silence_seconds, 0.45)
 
 
 class LoadTTSConfigTests(unittest.TestCase):

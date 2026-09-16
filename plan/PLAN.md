@@ -358,9 +358,9 @@ Allow the user to stop Quack Yapper naturally and ensure no action executes befo
 - Keep microphone capture running during thinking and playback while withholding audio from transcription until user speech is detected.
 - Smooth the learned playback-to-microphone echo transfer and require 2x the predicted echo level for interruption.
 - Use 40% of the rolling 20-second accepted-speech peak to activate and 20% to sustain detection.
-- Finish the current audible sentence, clear queued future speech, and cancel remaining model generation when genuine user speech is detected.
+- Finish the current audible sentence for brief interruptions, but force-stop it when the user speaks over playback for 1.5 seconds; always clear queued future speech and cancel remaining model generation.
 - Preserve a short microphone pre-roll so the interrupting utterance becomes the next user turn without losing its first words.
-- Preserve generated partial text with `---interrupted---` in history.
+- Preserve only completed audible assistant sentences and prefix an audible interrupting user turn with `(interrupting)`.
 
 #### Speech barrier
 

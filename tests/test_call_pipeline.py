@@ -9,6 +9,7 @@ from quack_yapper.call_pipeline import (
     AbortableQueue,
     AgentActor,
     AudioAborted,
+    AudioForceAborted,
     AudioSentence,
     CallEnded,
     CallStarted,
@@ -16,6 +17,7 @@ from quack_yapper.call_pipeline import (
     PlaybackAborted,
     PlaybackActor,
     PlaybackCompleted,
+    PlaybackStarted,
     ResponseAborted,
     ResponseEnd,
     ResponseText,
@@ -23,6 +25,7 @@ from quack_yapper.call_pipeline import (
     Shutdown,
     TranscriptPart,
     TTSActor,
+    UserSpeechStarted,
     UserTurnEnd,
     _pop_sentence,
 )
@@ -52,6 +55,7 @@ class _Synthesizer:
 class _Player:
     def __init__(self, blocking: bool = False) -> None:
         self.played = []
+        self.stopped = False
         self.started = asyncio.Event()
         self.release = asyncio.Event()
         if not blocking:
@@ -63,7 +67,8 @@ class _Player:
         self.played.append([frame async for frame in audio])
 
     async def stop(self) -> None:
-        pass
+        self.stopped = True
+        self.release.set()
 
 
 class _TurnSource:
@@ -145,6 +150,60 @@ class InputActorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AgentActorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prefixes_user_turn_that_interrupts_audible_playback(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
+            actor = AgentActor(
+                AbortableQueue(),
+                AbortableQueue(),
+                AbortableQueue(),
+                _Agent,
+                store,
+                "Greeting.",
+                lambda _state: None,
+            )
+            actor._response_open = True
+            actor._playback_started = True
+
+            await actor._handle_input(UserSpeechStarted())
+            await actor._handle_input(TranscriptPart("Tell me more."))
+            await actor._handle_input(UserTurnEnd())
+            await actor._handle_input(UserSpeechStarted())
+            await actor._handle_input(TranscriptPart("That is enough."))
+            await actor._handle_input(UserTurnEnd())
+            await actor._handle_playback(SentencePlayed("Assistant sentence."))
+            await actor._handle_playback(PlaybackAborted())
+
+            self.assertEqual(
+                store.messages(),
+                [
+                    ConversationMessage("assistant", "Assistant sentence."),
+                    ConversationMessage(
+                        "user",
+                        "(interrupting) Tell me more. That is enough.",
+                    ),
+                ],
+            )
+
+    async def test_invisible_abort_adds_no_assistant_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
+            actor = AgentActor(
+                AbortableQueue(),
+                AbortableQueue(),
+                AbortableQueue(),
+                _Agent,
+                store,
+                "Greeting.",
+                lambda _state: None,
+            )
+            actor._response_open = True
+
+            await actor._handle_playback(PlaybackAborted())
+
+            self.assertEqual(store.messages(), [])
+            self.assertFalse(actor._response_open)
+
     async def test_persists_only_playback_acknowledged_assistant_text(self) -> None:
         inputs = AbortableQueue()
         responses = AbortableQueue()
@@ -177,7 +236,7 @@ class AgentActorTests(unittest.IsolatedAsyncioTestCase):
             await playback.put(PlaybackAborted())
             expected = ConversationMessage(
                 "assistant",
-                "Only this sentence was heard.\n---interrupted---",
+                "Only this sentence was heard.",
             )
             async def wait_for_history() -> None:
                 while expected not in store.messages():
@@ -190,7 +249,7 @@ class AgentActorTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(
                 ConversationMessage(
                     "assistant",
-                    "Only this sentence was heard.\n---interrupted---",
+                    "Only this sentence was heard.",
                 ),
                 store.messages(),
             )
@@ -242,6 +301,46 @@ class TTSActorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PlaybackActorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_abort_before_first_pcm_is_invisible(self) -> None:
+        audio = AbortableQueue()
+        acknowledgements = AbortableQueue()
+        player = _Player()
+        actor = PlaybackActor(audio, acknowledgements, player)
+        task = asyncio.create_task(actor.run())
+        stream_started = asyncio.Event()
+
+        async def delayed_audio():
+            stream_started.set()
+            await asyncio.Event().wait()
+            yield _FRAME
+
+        await audio.put(AudioSentence("Unheard sentence.", delayed_audio()))
+        await stream_started.wait()
+        await audio.abort(AudioAborted())
+
+        self.assertIsInstance(await acknowledgements.get(), PlaybackAborted)
+        self.assertEqual(player.played, [])
+        await audio.abort(Shutdown())
+        await task
+
+    async def test_force_abort_stops_sentence_after_sustained_user_speech(self) -> None:
+        audio = AbortableQueue()
+        acknowledgements = AbortableQueue()
+        player = _Player(blocking=True)
+        actor = PlaybackActor(audio, acknowledgements, player)
+        task = asyncio.create_task(actor.run())
+
+        await audio.put(AudioSentence("Long sentence.", _frames(_FRAME)))
+        self.assertIsInstance(await acknowledgements.get(), PlaybackStarted)
+        await player.started.wait()
+        await audio.abort(AudioForceAborted())
+
+        self.assertIsInstance(await acknowledgements.get(), PlaybackAborted)
+        self.assertTrue(player.stopped)
+        self.assertEqual(player.played, [])
+        await audio.abort(Shutdown())
+        await task
+
     async def test_finishes_sentence_before_reporting_abort(self) -> None:
         audio = AbortableQueue()
         acknowledgements = AbortableQueue()
@@ -250,6 +349,7 @@ class PlaybackActorTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(actor.run())
 
         await audio.put(AudioSentence("Heard sentence.", _frames(_FRAME)))
+        self.assertIsInstance(await acknowledgements.get(), PlaybackStarted)
         await player.started.wait()
         await audio.abort(AudioAborted(), clear_pending=False)
         player.release.set()

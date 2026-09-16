@@ -25,6 +25,31 @@ class ConversationStoreTests(unittest.TestCase):
             self.assertEqual(store.records(), records)
             self.assertEqual(store.messages(), records[1:3])
 
+    def test_merges_consecutive_user_continuations_without_rewriting_log(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
+            first = ConversationMessage("user", "This is the first part")
+            second = ConversationMessage("user", "and this continues it.")
+            store.append(first)
+            store.append(second)
+
+            self.assertEqual(store.records(), [first, second])
+            self.assertEqual(
+                store.messages(),
+                [ConversationMessage("user", "This is the first part and this continues it.")],
+            )
+
+    def test_strips_legacy_interruption_markers_from_llm_history(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
+            store.append(ConversationMessage("assistant", "Heard text.\n---interrupted---"))
+            store.append(ConversationMessage("assistant", "---interrupted---"))
+
+            self.assertEqual(
+                store.messages(),
+                [ConversationMessage("assistant", "Heard text.")],
+            )
+
     def test_rejects_untrusted_record_shapes(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "conversation.jsonl"

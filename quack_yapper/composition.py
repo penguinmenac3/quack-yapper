@@ -10,7 +10,7 @@ from quack_yapper.interfaces import ConversationAgent
 from quack_yapper.speech.audio import SoundDeviceAudioSource
 from quack_yapper.speech.devices import device_name_to_index
 from quack_yapper.speech.transcriber import FasterWhisperSettings, FasterWhisperStreamingTranscriber
-from quack_yapper.speech.turns import EndpointedUserTurnSource
+from quack_yapper.speech.turns import ContinuousUserTurnSource, EndpointedUserTurnSource
 
 
 class SetupRequiredError(RuntimeError):
@@ -63,6 +63,27 @@ def configured_turn_source(
     return EndpointedUserTurnSource(
         lambda callback: SoundDeviceAudioSource(device=device_index, level_callback=callback),
         transcriber,
+        silence_seconds=config.conversation.end_of_turn_silence_seconds,
+        level_callback=level_callback,
+        output_level_provider=output_level_provider,
+        interruption_active_provider=interruption_active_provider,
+        calibration_active_provider=calibration_active_provider,
+    )
+
+
+def configured_continuous_turn_source(
+    config: Config,
+    transcriber: FasterWhisperStreamingTranscriber,
+    level_callback: Callable[[float], None] | None = None,
+    output_level_provider: Callable[[], float] = lambda: 0.0,
+    interruption_active_provider: Callable[[], bool] = lambda: False,
+    calibration_active_provider: Callable[[], bool] = lambda: False,
+) -> ContinuousUserTurnSource:
+    device_index = _configured_device_index(config)
+    return ContinuousUserTurnSource(
+        lambda callback: SoundDeviceAudioSource(device=device_index, level_callback=callback),
+        transcriber,
+        silence_seconds=config.conversation.end_of_turn_silence_seconds,
         level_callback=level_callback,
         output_level_provider=output_level_provider,
         interruption_active_provider=interruption_active_provider,

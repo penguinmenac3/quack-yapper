@@ -9,7 +9,7 @@ from PySide6.QtCore import QThread, Signal
 
 from quack_yapper.agents.quack_norris import QuackNorrisConversationAgent
 from quack_yapper.call_pipeline import CallPipeline, DEFAULT_GREETING
-from quack_yapper.composition import configured_turn_source
+from quack_yapper.composition import configured_continuous_turn_source
 from quack_yapper.config import Config
 from quack_yapper.conversation import ConversationStore
 from quack_yapper.speech.cues import ThinkingSound
@@ -68,7 +68,7 @@ class CallPipelineWorker(QThread):
         thinking = ThinkingSound(
             SoundDeviceAudioPlayer(level_callback=self._on_cue_level)
         )
-        turns = configured_turn_source(
+        turns = configured_continuous_turn_source(
             self._config,
             self._transcriber,
             self.level_received.emit,
@@ -178,7 +178,7 @@ class CallPipelineWorker(QThread):
 
     def _is_interruption_active(self) -> bool:
         with self._lock:
-            return self._state in {"thinking", "speaking"} and not self._calibration_active
+            return self._state == "speaking" and not self._calibration_active
 
     def _is_calibration_active(self) -> bool:
         with self._lock:

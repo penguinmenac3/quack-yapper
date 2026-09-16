@@ -17,6 +17,12 @@ from quack_yapper.interfaces import (
     StreamingSpeechSynthesizer,
     UserTurnSource,
 )
+from quack_yapper.speech.turns import (
+    ContinuousForceInterruption,
+    ContinuousPause,
+    ContinuousSpeechStarted,
+    ContinuousText,
+)
 
 T = TypeVar("T")
 
@@ -85,6 +91,11 @@ class UserSpeechStarted:
 
 
 @dataclass(frozen=True, slots=True)
+class ForceInterruption:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class TranscriptPart:
     text: str
 
@@ -110,6 +121,11 @@ class ResponseAborted:
 
 
 @dataclass(frozen=True, slots=True)
+class ResponseForceAborted:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class AudioSentence:
     text: str
     audio: AudioStream
@@ -126,8 +142,18 @@ class AudioAborted:
 
 
 @dataclass(frozen=True, slots=True)
+class AudioForceAborted:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class SentencePlayed:
     text: str
+
+
+@dataclass(frozen=True, slots=True)
+class PlaybackStarted:
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,10 +166,10 @@ class PlaybackAborted:
     pass
 
 
-InputEvent = CallStarted | CallEnded | Shutdown | UserSpeechStarted | TranscriptPart | UserTurnEnd
-ResponseEvent = ResponseText | ResponseEnd | ResponseAborted | Shutdown
-AudioEvent = AudioSentence | AudioEnd | AudioAborted | Shutdown
-PlaybackEvent = SentencePlayed | PlaybackCompleted | PlaybackAborted | Shutdown
+InputEvent = CallStarted | CallEnded | Shutdown | UserSpeechStarted | ForceInterruption | TranscriptPart | UserTurnEnd
+ResponseEvent = ResponseText | ResponseEnd | ResponseAborted | ResponseForceAborted | Shutdown
+AudioEvent = AudioSentence | AudioEnd | AudioAborted | AudioForceAborted | Shutdown
+PlaybackEvent = PlaybackStarted | SentencePlayed | PlaybackCompleted | PlaybackAborted | Shutdown
 
 
 class InputActor:
@@ -170,6 +196,8 @@ class InputActor:
                 return
 
     async def _run_call(self) -> bool:
+        if hasattr(self._turn_source, "events"):
+            return await self._run_continuous_call()
         while True:
             stream = self._turn_source.capture_turn()
             next_part = asyncio.create_task(anext(stream))
@@ -219,6 +247,46 @@ class InputActor:
                     return_exceptions=True,
                 )
 
+    async def _run_continuous_call(self) -> bool:
+        stream = self._turn_source.events()
+        next_event = asyncio.create_task(anext(stream))
+        command = asyncio.create_task(self._commands.get())
+        try:
+            while True:
+                done, _ = await asyncio.wait(
+                    {next_event, command},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if command in done:
+                    value = command.result()
+                    await self._turn_source.stop()
+                    if not next_event.done():
+                        next_event.cancel()
+                    await asyncio.gather(next_event, return_exceptions=True)
+                    close = getattr(stream, "aclose", None)
+                    if close is not None:
+                        await close()
+                    if isinstance(value, Shutdown):
+                        await self._output.abort(Shutdown())
+                        return False
+                    await self._output.abort(CallEnded())
+                    return True
+                event = next_event.result()
+                if isinstance(event, ContinuousSpeechStarted):
+                    await self._output.abort(UserSpeechStarted(), clear_pending=False)
+                elif isinstance(event, ContinuousText):
+                    await self._output.put(TranscriptPart(event.text))
+                elif isinstance(event, ContinuousPause):
+                    await self._output.put(UserTurnEnd())
+                elif isinstance(event, ContinuousForceInterruption):
+                    await self._output.abort(ForceInterruption(), clear_pending=False)
+                next_event = asyncio.create_task(anext(stream))
+        finally:
+            for task in (next_event, command):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(next_event, command, return_exceptions=True)
+
 
 class AgentActor:
     def __init__(
@@ -241,9 +309,12 @@ class AgentActor:
         self._call_active = False
         self._call_end_pending = False
         self._generating = False
-        self._response_started = False
         self._response_open = False
+        self._playback_started = False
+        self._user_interrupting = False
+        self._force_interrupting = False
         self._user_parts: list[str] = []
+        self._deferred_user_turns: list[str] = []
         self._user_turn_ready = False
         self._heard_parts: list[str] = []
         self._stream: AsyncIterator | None = None
@@ -289,6 +360,10 @@ class AgentActor:
             self._call_active = True
             self._conversation.append(CallBoundary("call_started"))
             self._heard_parts = []
+            self._playback_started = False
+            self._user_interrupting = False
+            self._force_interrupting = False
+            self._deferred_user_turns = []
             self._response_open = True
             self._state_callback("speaking")
             await self._responses.put(ResponseText(self._greeting))
@@ -302,40 +377,65 @@ class AgentActor:
             else:
                 self._conversation.append(CallBoundary("call_ended"))
         elif isinstance(event, UserSpeechStarted) and self._response_open:
+            if self._playback_started:
+                self._user_interrupting = True
             await self._abort_generation()
-            await self._responses.abort(ResponseAborted())
+            response_abort = (
+                ResponseForceAborted() if self._force_interrupting else ResponseAborted()
+            )
+            await self._responses.abort(response_abort)
+        elif isinstance(event, ForceInterruption) and self._response_open:
+            if self._playback_started:
+                self._user_interrupting = True
+            self._force_interrupting = True
+            await self._abort_generation()
+            await self._responses.abort(ResponseForceAborted())
         elif isinstance(event, TranscriptPart):
             self._user_parts.append(event.text)
         elif isinstance(event, UserTurnEnd):
-            text = "".join(self._user_parts)
+            text = "".join(self._user_parts).strip()
             self._user_parts = []
-            if text.strip():
-                self._conversation.append(ConversationMessage("user", text))
-                self._user_turn_ready = True
+            if text:
+                if self._response_open:
+                    self._deferred_user_turns.append(text)
+                else:
+                    self._commit_user_turn(text)
 
     async def _handle_playback(self, event: PlaybackEvent) -> None:
-        if isinstance(event, SentencePlayed):
+        if isinstance(event, PlaybackStarted):
+            self._playback_started = True
+            self._state_callback("speaking")
+        elif isinstance(event, SentencePlayed):
             self._heard_parts.append(event.text)
         elif isinstance(event, (PlaybackCompleted, PlaybackAborted)):
             text = " ".join(self._heard_parts).strip()
-            if isinstance(event, PlaybackAborted):
-                text = f"{text}\n---interrupted---".strip()
             if text:
                 self._conversation.append(ConversationMessage("assistant", text))
             self._heard_parts = []
+            self._playback_started = False
+            self._force_interrupting = False
             self._response_open = False
+            if self._deferred_user_turns:
+                self._commit_user_turn(" ".join(self._deferred_user_turns))
+                self._deferred_user_turns = []
             if self._call_end_pending:
                 self._call_end_pending = False
                 self._conversation.append(CallBoundary("call_ended"))
             else:
                 self._state_callback("listening")
 
+    def _commit_user_turn(self, text: str) -> None:
+        if self._user_interrupting:
+            text = f"(interrupting) {text}"
+            self._user_interrupting = False
+        self._conversation.append(ConversationMessage("user", text))
+        self._user_turn_ready = True
+
     async def _maybe_start_generation(self) -> None:
         if not self._call_active or not self._user_turn_ready or self._response_open:
             return
         self._user_turn_ready = False
         self._generating = True
-        self._response_started = False
         self._response_open = True
         self._state_callback("thinking")
         self._stream = self._agent_factory().respond(self._conversation.messages())
@@ -351,9 +451,6 @@ class AgentActor:
             self._generating = False
             await self._responses.put(ResponseEnd())
             return
-        if not self._response_started:
-            self._response_started = True
-            self._state_callback("speaking")
         await self._responses.put(ResponseText(token.text))
         self._next_token = asyncio.create_task(anext(self._stream))
 
@@ -396,9 +493,14 @@ class TTSActor:
             if isinstance(event, Shutdown):
                 await self._audio.abort(Shutdown())
                 return
-            if isinstance(event, ResponseAborted):
+            if isinstance(event, (ResponseAborted, ResponseForceAborted)):
                 self._buffer = ""
-                await self._audio.abort(AudioAborted())
+                audio_abort = (
+                    AudioForceAborted()
+                    if isinstance(event, ResponseForceAborted)
+                    else AudioAborted()
+                )
+                await self._audio.abort(audio_abort)
                 continue
             if isinstance(event, ResponseText):
                 self._buffer += event.text
@@ -416,10 +518,16 @@ class TTSActor:
         abort = asyncio.create_task(self._responses.await_abort())
         done, _ = await asyncio.wait({publish, abort}, return_when=asyncio.FIRST_COMPLETED)
         if abort in done:
+            event = abort.result()
             publish.cancel()
             await asyncio.gather(publish, return_exceptions=True)
             self._buffer = ""
-            await self._audio.abort(AudioAborted())
+            audio_abort = (
+                AudioForceAborted()
+                if isinstance(event, ResponseForceAborted)
+                else AudioAborted()
+            )
+            await self._audio.abort(audio_abort)
             return False
         abort.cancel()
         await asyncio.gather(abort, return_exceptions=True)
@@ -449,11 +557,52 @@ class PlaybackActor:
                 await self._playback.abort(Shutdown())
                 return
             if isinstance(event, AudioSentence):
-                await self._player.play(event.audio)
+                first_chunk = asyncio.create_task(anext(event.audio))
+                abort = asyncio.create_task(self._audio.await_abort())
+                done, _ = await asyncio.wait(
+                    {first_chunk, abort}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if abort in done:
+                    first_chunk.cancel()
+                    await asyncio.gather(first_chunk, return_exceptions=True)
+                    close = getattr(event.audio, "aclose", None)
+                    if close is not None:
+                        await close()
+                    await self._playback.put(PlaybackAborted())
+                    continue
+                abort.cancel()
+                await asyncio.gather(abort, return_exceptions=True)
+                try:
+                    first = first_chunk.result()
+                except StopAsyncIteration:
+                    continue
+                await self._playback.put(PlaybackStarted())
+                playing = asyncio.create_task(
+                    self._player.play(_prepend(first, event.audio))
+                )
+                abort = asyncio.create_task(self._audio.await_abort())
+                done, _ = await asyncio.wait(
+                    {playing, abort}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if abort in done:
+                    audio_abort = abort.result()
+                    if isinstance(audio_abort, AudioForceAborted):
+                        await self._player.stop()
+                        playing.cancel()
+                        await asyncio.gather(playing, return_exceptions=True)
+                        await self._playback.put(PlaybackAborted())
+                        continue
+                    await playing
+                    await self._playback.put(SentencePlayed(event.text))
+                    await self._playback.put(PlaybackAborted())
+                    continue
+                abort.cancel()
+                await asyncio.gather(abort, return_exceptions=True)
+                await playing
                 await self._playback.put(SentencePlayed(event.text))
             elif isinstance(event, AudioEnd):
                 await self._playback.put(PlaybackCompleted())
-            elif isinstance(event, AudioAborted):
+            elif isinstance(event, (AudioAborted, AudioForceAborted)):
                 await self._playback.put(PlaybackAborted())
 
 
@@ -512,6 +661,12 @@ class CallPipeline:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _prepend(first: AudioFrame, remaining: AudioStream) -> AsyncIterator[AudioFrame]:
+    yield first
+    async for frame in remaining:
+        yield frame
 
 
 async def _sentence_audio(

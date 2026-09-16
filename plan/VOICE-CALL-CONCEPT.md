@@ -14,7 +14,7 @@ Quack Yapper becomes a voice-native environment for an ongoing relationship with
 >
 > A familiar sound confirms that Quack Yapper is listening. As the user explains the idea, their speech is captured and transcribed continuously. Short pauses let the transcription pipeline stabilize earlier words. A longer pause indicates a possible end of the turn, and the foreground agent begins responding.
 >
-> The response appears in the UI as it is generated. As soon as the first natural phrase is ready, text-to-speech begins playing it while the remaining response is still being generated. If the user continues speaking, playback stops immediately and the partial assistant response is stored with an `---interrupted---` marker.
+> The response appears in the UI as it is generated. As soon as the first natural phrase is ready, text-to-speech begins playing it while the remaining response is still being generated. If the user continues speaking, the current sentence finishes, queued speech is cleared, and the next user turn is prefixed with `(interrupting)` when playback had already begun.
 >
 > The user asks Quack Yapper to investigate the idea. The foreground agent says, "I will ask Devin to test that approach." Only after this preamble has audibly played and the user has had a chance to interrupt does Quack Yapper invoke its delegation tool. The tool quickly starts a background ACP session and attaches a dedicated supervisor. Implementation details remain outside the foreground conversation.
 >
@@ -184,7 +184,7 @@ Silence never ends dictation. AI Enhance and screenshot enhancement are not init
 ```text
 Start call
 → listen and transcribe continuously
-→ longer silence finalizes user turn
+→ short configurable silence finalizes user turn
 → run foreground agent
 → display and speak streamed response
 → listen for next user turn
@@ -263,18 +263,18 @@ When the user interrupts:
 
 ```text
 Sustained user speech exceeds rolling-volume and 2x echo thresholds
-        ├── finish the current sentence and clear queued future speech
+        ├── finish the sentence briefly, or stop it after 1.5s overlap
         ├── cancel remaining model generation
-        ├── preserve partial assistant output
-        ├── append ---interrupted---
-        └── use buffered speech as the next user turn
+        ├── preserve only completed audible sentences
+        ├── prefix the next user turn with (interrupting)
+        └── use buffered speech as that next user turn
 ```
 
 Cancellation depends on the current boundary:
 
 | State | Behavior |
 |---|---|
-| Model text or thinking | Cancel immediately and append interruption marker |
+| Model text or thinking | Cancel invisibly before playback; otherwise preserve heard sentences |
 | Tool waiting behind speech barrier | Cancel before execution |
 | Short atomic handoff | Let it reach a valid state, then stop the turn |
 | Detached background task | Continue under its supervisor |

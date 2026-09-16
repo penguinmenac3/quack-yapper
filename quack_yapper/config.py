@@ -39,6 +39,9 @@ model = ""  # empty = Quack Norris default
 [tts]
 voice = "michael"
 
+[conversation]
+end_of_turn_silence_seconds = 0.45
+
 [whisper]
 model = "base"   # tiny, base, small, large-v3-turbo, large-v3
 device = "auto"  # setup replaces auto with cpu or cuda
@@ -78,6 +81,11 @@ class TTSConfig:
 
 
 @dataclass
+class ConversationConfig:
+    end_of_turn_silence_seconds: float = 0.45
+
+
+@dataclass
 class Config:
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
     whisper: WhisperConfig = field(default_factory=WhisperConfig)
@@ -85,6 +93,7 @@ class Config:
     audio: AudioConfig = field(default_factory=AudioConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
     tts: TTSConfig = field(default_factory=TTSConfig)
+    conversation: ConversationConfig = field(default_factory=ConversationConfig)
 
 
 def _ensure_defaults() -> None:
@@ -103,9 +112,17 @@ def load() -> Config:
     audio_raw = raw.get("audio", {})
     agent_raw = raw.get("agent", {})
     tts_raw = raw.get("tts", {})
+    conversation_raw = raw.get("conversation", {})
     tts_voice = tts_raw.get("voice", "michael")
     if tts_voice not in POCKET_TTS_VOICES:
         tts_voice = "michael"
+    endpoint_silence = conversation_raw.get("end_of_turn_silence_seconds", 0.45)
+    if (
+        isinstance(endpoint_silence, bool)
+        or not isinstance(endpoint_silence, int | float)
+        or not 0.1 <= endpoint_silence <= 5.0
+    ):
+        endpoint_silence = 0.45
     return Config(
         hotkeys=HotkeyConfig(
             toggle_recording=hotkeys_raw.get("toggle_recording", "ctrl+shift+z"),
@@ -125,6 +142,9 @@ def load() -> Config:
             model=agent_raw.get("model", ""),
         ),
         tts=TTSConfig(voice=tts_voice),
+        conversation=ConversationConfig(
+            end_of_turn_silence_seconds=float(endpoint_silence),
+        ),
     )
 
 

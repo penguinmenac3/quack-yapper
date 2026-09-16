@@ -32,9 +32,9 @@ class BargeInDetector:
     def __init__(
         self,
         speech_threshold: float = 0.03,
-        minimum_interruption_level: float = 0.15,
+        minimum_interruption_level: float = 0.08,
         echo_margin: float = 2.0,
-        hold_seconds: float = 0.25,
+        hold_seconds: float = 0.15,
         history_seconds: float = 20.0,
         echo_smoothing: float = 0.15,
     ) -> None:
@@ -106,11 +106,20 @@ class BargeInDetector:
             if output_level > 0 and microphone_level < activation:
                 self.calibrate(microphone_level, output_level)
         else:
-            if microphone_level >= self._speech_threshold:
+            activation = max(
+                self._speech_threshold,
+                recent_peak * 0.4,
+                predicted_echo * self._echo_margin,
+            )
+            sustain = max(
+                self._speech_threshold * 0.5,
+                recent_peak * 0.2,
+                predicted_echo * self._echo_margin,
+            )
+            if output_level > 0 and microphone_level < activation:
+                self.calibrate(microphone_level, output_level)
+            if microphone_level >= activation:
                 self._speech_levels.append((now, microphone_level))
-                recent_peak = max(recent_peak, microphone_level)
-            activation = max(self._speech_threshold, recent_peak * 0.4)
-            sustain = max(self._speech_threshold * 0.5, recent_peak * 0.2)
         return self._candidate(microphone_level, activation, sustain, now)
 
     def _candidate(
