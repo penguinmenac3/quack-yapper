@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import datetime
 
@@ -12,10 +11,9 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from quack_yapper.config import Config
 from quack_yapper.conversation import ConversationStore
 from quack_yapper.desktop.insert import insert_text
-from quack_yapper.desktop.qt_call import CallPipelineWorker, PiperPreloadWorker
+from quack_yapper.desktop.qt_call import CallPipelineWorker
 from quack_yapper.desktop.qt_dictation import DictationWorker, TranscriberPreloadWorker
 from quack_yapper.desktop.waveform import WaveformWidget
-from quack_yapper.speech.piper import PiperServer, PiperSettings
 from quack_yapper.speech.transcriber import FasterWhisperSettings, FasterWhisperStreamingTranscriber
 
 _SPEECH_LEVEL = 0.03
@@ -38,8 +36,6 @@ class StatusWindow(QWidget):
         self._worker: DictationWorker | None = None
         self._call_runtime: CallPipelineWorker | None = None
         self._conversation = ConversationStore()
-        self._piper_servers: dict[str, PiperServer] = {}
-        self._piper_preloaders: dict[str, PiperPreloadWorker] = {}
         self._drag_pos: QPoint | None = None
         self._pending_mode: str | None = None
         self._dictation_insert_failed = False
@@ -167,11 +163,7 @@ class StatusWindow(QWidget):
         if self._transcriber is None:
             self._show_error("Run quack-yapper setup first")
             return False
-        if mode == "call" and self._config.tts.voice not in self._piper_servers:
-            self.preload_voice(self._config.tts.voice)
-        voice_preloader = self._piper_preloaders.get(self._config.tts.voice)
-        preparing_voice = mode == "call" and voice_preloader is not None and voice_preloader.isRunning()
-        if (self._preloader is not None and self._preloader.isRunning()) or preparing_voice:
+        if self._preloader is not None and self._preloader.isRunning():
             self._pending_mode = mode
             self._center_on_cursor_screen()
             icon = "fa5s.microphone" if mode == "call" else "fa5s.headset"
@@ -215,43 +207,27 @@ class StatusWindow(QWidget):
         self._worker = worker
         worker.start()
 
-    def preload_voice(self, voice: str) -> None:
-        if voice in self._piper_servers:
-            return
+    def preload_voice(self, _voice: str) -> None:
         if self._call_runtime is not None:
             self._call_runtime.shutdown_runtime()
             self._call_runtime = None
-        server = PiperServer(PiperSettings(voice))
-        previous_servers = tuple(self._piper_servers.values())
-        worker = PiperPreloadWorker(server, previous_servers, parent=self)
-        worker.preload_failed.connect(
-            lambda message, selected=voice: self._on_voice_preload_failed(selected, message)
-        )
-        worker.finished.connect(lambda selected=voice: self._on_voice_preload_finished(selected))
-        self._piper_servers[voice] = server
-        self._piper_preloaders[voice] = worker
-        worker.start()
+        self._ensure_call_runtime()
 
-    def _on_voice_preload_failed(self, voice: str, message: str) -> None:
-        if self._pending_mode == "call" and self._config.tts.voice == voice:
-            self._pending_mode = None
-            self._show_error(message)
-
-    def _on_voice_preload_finished(self, voice: str) -> None:
-        worker = self._piper_preloaders.pop(voice, None)
-        if worker is None:
+    def _ensure_call_runtime(self) -> None:
+        if self._call_runtime is not None or self._transcriber is None:
             return
-        if voice != self._config.tts.voice:
-            server = self._piper_servers.pop(voice, None)
-            if worker.succeeded and server is not None:
-                asyncio.run(server.stop())
-        elif worker.succeeded:
-            selected_server = self._piper_servers[voice]
-            self._piper_servers = {voice: selected_server}
-        else:
-            self._piper_servers.pop(voice, None)
-        worker.deleteLater()
-        self._resume_pending_mode()
+        runtime = CallPipelineWorker(
+            self._config,
+            self._transcriber,
+            self._conversation,
+            parent=self,
+        )
+        runtime.state_changed.connect(self._on_call_state)
+        runtime.level_received.connect(self._on_level)
+        runtime.speech_level_received.connect(self._on_speech_level)
+        runtime.call_failed.connect(self._show_error)
+        self._call_runtime = runtime
+        runtime.start()
 
     def _start_call(self) -> None:
         self._center_on_cursor_screen()
@@ -259,21 +235,7 @@ class StatusWindow(QWidget):
         self._show_silence()
         self.show()
         self.raise_()
-        if self._call_runtime is None:
-            server = self._piper_servers[self._config.tts.voice]
-            runtime = CallPipelineWorker(
-                self._config,
-                self._transcriber,
-                self._conversation,
-                server,
-                parent=self,
-            )
-            runtime.state_changed.connect(self._on_call_state)
-            runtime.level_received.connect(self._on_level)
-            runtime.speech_level_received.connect(self._on_speech_level)
-            runtime.call_failed.connect(self._show_error)
-            self._call_runtime = runtime
-            runtime.start()
+        self._ensure_call_runtime()
         self._call_runtime.begin_call()
 
     def _on_level(self, level: float) -> None:
@@ -359,15 +321,6 @@ class StatusWindow(QWidget):
             self._call_runtime.shutdown_runtime()
         if self._preloader is not None and self._preloader.isRunning():
             self._preloader.wait()
-        for worker in self._piper_preloaders.values():
-            if worker.isRunning():
-                worker.wait()
-        if self._piper_servers:
-            asyncio.run(self._stop_piper_servers())
-
-    async def _stop_piper_servers(self) -> None:
-        await asyncio.gather(*(server.stop() for server in self._piper_servers.values()))
-
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()

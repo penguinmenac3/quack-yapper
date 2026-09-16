@@ -11,6 +11,7 @@ from quack_yapper.conversation import CallBoundary, ConversationStore
 from quack_yapper.interfaces import (
     AudioFrame,
     AudioPlayer,
+    AudioStream,
     ConversationAgent,
     ConversationMessage,
     StreamingSpeechSynthesizer,
@@ -20,6 +21,7 @@ from quack_yapper.interfaces import (
 T = TypeVar("T")
 
 DEFAULT_GREETING = "Hi there! Hope you are doing well. I am ready for your tasks."
+_MIN_TTS_WORDS = 5
 
 
 class AbortableQueue(Generic[T]):
@@ -110,7 +112,7 @@ class ResponseAborted:
 @dataclass(frozen=True, slots=True)
 class AudioSentence:
     text: str
-    frames: tuple[AudioFrame, ...]
+    audio: AudioStream
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,18 +411,7 @@ class TTSActor:
                 await self._audio.put(AudioEnd())
 
     async def _synthesize(self, sentence: str) -> bool:
-        synthesis = asyncio.create_task(_collect_audio(self._synthesizer, sentence))
-        abort = asyncio.create_task(self._responses.await_abort())
-        done, _ = await asyncio.wait({synthesis, abort}, return_when=asyncio.FIRST_COMPLETED)
-        if abort in done:
-            event = abort.result()
-            self._buffer = ""
-            await self._audio.abort(AudioAborted())
-            await asyncio.gather(synthesis, return_exceptions=True)
-            return False
-        abort.cancel()
-        await asyncio.gather(abort, return_exceptions=True)
-        audio = AudioSentence(sentence, synthesis.result())
+        audio = AudioSentence(sentence, _sentence_audio(self._synthesizer, sentence))
         publish = asyncio.create_task(self._audio.put(audio))
         abort = asyncio.create_task(self._responses.await_abort())
         done, _ = await asyncio.wait({publish, abort}, return_when=asyncio.FIRST_COMPLETED)
@@ -458,7 +449,7 @@ class PlaybackActor:
                 await self._playback.abort(Shutdown())
                 return
             if isinstance(event, AudioSentence):
-                await self._player.play(_frames(event.frames))
+                await self._player.play(event.audio)
                 await self._playback.put(SentencePlayed(event.text))
             elif isinstance(event, AudioEnd):
                 await self._playback.put(PlaybackCompleted())
@@ -523,30 +514,33 @@ class CallPipeline:
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def _collect_audio(
+async def _sentence_audio(
     synthesizer: StreamingSpeechSynthesizer,
     sentence: str,
-) -> tuple[AudioFrame, ...]:
-    synthesize_sentence = getattr(synthesizer, "synthesize_sentence", None)
-    if synthesize_sentence is not None:
-        return await synthesize_sentence(sentence)
+) -> AsyncIterator[AudioFrame]:
+    stream_sentence = getattr(synthesizer, "stream_sentence", None)
+    if stream_sentence is not None:
+        async for frame in stream_sentence(sentence):
+            yield frame
+        return
 
     async def text():
         yield sentence
 
-    return tuple([frame async for frame in synthesizer.synthesize(text())])
-
-
-async def _frames(frames: tuple[AudioFrame, ...]):
-    for frame in frames:
+    async for frame in synthesizer.synthesize(text()):
         yield frame
 
 
 def _pop_sentence(actor: TTSActor) -> str:
-    match = re.search(r"[.!?](?:\s+|$)", actor._buffer)
-    if match is None and len(actor._buffer) < 180:
+    boundary = 0
+    for match in re.finditer(r"[.!?](?:\s+|$)", actor._buffer):
+        if len(re.findall(r"\b[\w']+\b", actor._buffer[: match.end()])) >= _MIN_TTS_WORDS:
+            boundary = match.end()
+            break
+    if not boundary and len(actor._buffer) < 180:
         return ""
-    boundary = match.end() if match is not None else actor._buffer.rfind(" ", 0, 181)
+    if not boundary:
+        boundary = actor._buffer.rfind(" ", 0, 181)
     if boundary <= 0:
         boundary = min(len(actor._buffer), 180)
     sentence = actor._buffer[:boundary].strip()

@@ -68,7 +68,7 @@ Quack Yapper application
     └── shared whiteboard
 ```
 
-The desktop UI observes and sends lifecycle commands; it does not coordinate call behavior. Application-lifetime actors await queue events while idle. Call start and end are events within that runtime, while Piper remains the only subprocess.
+The desktop UI observes and sends lifecycle commands; it does not coordinate call behavior. Application-lifetime actors await queue events while idle. Call start and end are events within that runtime, and Pocket TTS runs directly inside the TTS actor.
 
 ## Replaceable Streaming Interfaces
 
@@ -320,8 +320,8 @@ Begin speaking the foreground response before the model has generated the comple
 
 ### Work
 
-- Use Piper as the first synthesizer through a persistent localhost subprocess and optional `tts` dependency extra.
-- Download and preload the configured voice at application startup; use `en_US-bryce-medium` as the provisional default.
+- Use Pocket TTS 2.1 through its direct Python API and optional `tts` dependency extra.
+- Pin CPU-only PyTorch, preload the quantized English model and selected built-in voice at application startup, and use `michael` as the provisional default.
 - Keep TTS behind a small application-owned interface that consumes an append-only string stream and emits an audio-frame stream.
 - Keep phrase segmentation inside each speech-synthesizer implementation so buffering matches the selected engine.
 - Flush on engine-appropriate natural boundaries or maximum waits.
@@ -358,7 +358,7 @@ Allow the user to stop Quack Yapper naturally and ensure no action executes befo
 - Keep microphone capture running during thinking and playback while withholding audio from transcription until user speech is detected.
 - Smooth the learned playback-to-microphone echo transfer and require 2x the predicted echo level for interruption.
 - Use 40% of the rolling 20-second accepted-speech peak to activate and 20% to sustain detection.
-- Stop current playback, clear queued TTS, and cancel remaining model generation when genuine user speech is detected.
+- Finish the current audible sentence, clear queued future speech, and cancel remaining model generation when genuine user speech is detected.
 - Preserve a short microphone pre-roll so the interrupting utterance becomes the next user turn without losing its first words.
 - Preserve generated partial text with `---interrupted---` in history.
 
@@ -385,7 +385,7 @@ Foreground tools must be fast and transactional. Long-running work must detach i
 
 ### Acceptance criteria
 
-- Sustained user speech stops audible agent output without noticeable delay.
+- Sustained user speech lets the current sentence finish, then prevents all queued future speech.
 - The partial assistant response is validly represented in history.
 - Automatic speech interruption rejects calibrated speaker echo and works with both headset and speaker setups.
 - No queued action executes when the user interrupts before hearing its preamble.

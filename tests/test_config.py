@@ -12,6 +12,7 @@ from quack_yapper.config import (
     Config,
     TTSConfig,
     WhisperConfig,
+    load,
     save_agent_config,
     save_speech_config,
     save_tts_config,
@@ -25,7 +26,19 @@ class HotkeyConfigTests(unittest.TestCase):
         self.assertEqual(config.hotkeys.toggle_recording, "ctrl+shift+z")
         self.assertEqual(config.hotkeys.toggle_call, "ctrl+shift+a")
         self.assertEqual(config.agent.model, "")
-        self.assertEqual(config.tts.voice, "en_US-bryce-medium")
+        self.assertEqual(config.tts.voice, "michael")
+
+
+class LoadTTSConfigTests(unittest.TestCase):
+    def test_migrates_obsolete_piper_voice_to_pocket_default(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "config.toml"
+            path.write_text('[tts]\nvoice = "en_US-bryce-medium"\n', encoding="utf-8")
+
+            with patch("quack_yapper.config.CONFIG_FILE", path):
+                config = load()
+
+            self.assertEqual(config.tts.voice, "michael")
 
 
 class SaveAgentConfigTests(unittest.TestCase):

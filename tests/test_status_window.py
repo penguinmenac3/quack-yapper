@@ -28,12 +28,12 @@ class StatusWindowTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self) -> None:
-        self._piper_patcher = patch(
-            "quack_yapper.desktop.status_window.PiperPreloadWorker"
+        self._runtime_patcher = patch(
+            "quack_yapper.desktop.status_window.CallPipelineWorker"
         )
-        self.piper_preloader = self._piper_patcher.start()
-        self.piper_preloader.return_value.isRunning.return_value = False
-        self.addCleanup(self._piper_patcher.stop)
+        self.call_runtime = self._runtime_patcher.start()
+        self.call_runtime.return_value.call_active.return_value = False
+        self.addCleanup(self._runtime_patcher.stop)
 
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
@@ -70,16 +70,13 @@ class StatusWindowTests(unittest.TestCase):
         dictation_worker.assert_not_called()
         window.close()
 
-    @patch("quack_yapper.desktop.status_window.CallPipelineWorker")
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")
     @patch("quack_yapper.desktop.status_window.FasterWhisperStreamingTranscriber")
     def test_starts_voice_only_call_and_tracks_state(
         self,
         _transcriber,
         preloader,
-        call_runtime,
     ) -> None:
-        call_runtime.return_value.call_active.return_value = False
         config = Config()
         config.whisper.device = "cpu"
         preloader.return_value.isRunning.return_value = False
@@ -95,8 +92,8 @@ class StatusWindowTests(unittest.TestCase):
             [item.args[0] for item in set_icon.call_args_list],
             ["fa5s.robot", "fa5s.robot", "fa5s.microphone"],
         )
-        call_runtime.return_value.start.assert_called_once_with()
-        call_runtime.return_value.begin_call.assert_called_once_with()
+        self.call_runtime.return_value.start.assert_called_once_with()
+        self.call_runtime.return_value.begin_call.assert_called_once_with()
         window.close()
 
     @patch("quack_yapper.desktop.status_window.TranscriberPreloadWorker")

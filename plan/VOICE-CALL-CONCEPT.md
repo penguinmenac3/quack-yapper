@@ -255,7 +255,7 @@ Agent tokens
 
 Each speech-synthesizer implementation owns its phrase segmentation because useful buffering and boundaries depend on the engine. It consumes append-only text while generation continues and emits audio frames as soon as it has speakable output. Playback remains a separate replaceable component. A later phrase can be synthesized while an earlier phrase is playing.
 
-The first implementation uses a persistent Piper subprocess with a preloaded selectable voice. The application communicates with Piper over localhost, validates returned WAV audio, and streams PCM through a separate cancellable player.
+The active implementation loads Pocket TTS directly with quantized CPU inference and a preloaded selectable English voice. The TTS actor synthesizes one sentence at a time into PCM frames, while the separate playback actor acknowledges only sentences that finish playing.
 
 Every call begins with a fixed assistant greeting. Its playback provides a repeatable reference for smoothing the speaker-to-microphone echo transfer, and the greeting is stored after the call boundary in continuous history.
 
@@ -263,7 +263,7 @@ When the user interrupts:
 
 ```text
 Sustained user speech exceeds rolling-volume and 2x echo thresholds
-        ├── stop current and queued TTS
+        ├── finish the current sentence and clear queued future speech
         ├── cancel remaining model generation
         ├── preserve partial assistant output
         ├── append ---interrupted---

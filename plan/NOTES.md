@@ -293,7 +293,7 @@ Start conservatively. Tune with measured interruptions and user experience. Keep
 
 ### Text-to-speech engine
 
-Piper is the first implementation, run as a separate GPL subprocess behind the replaceable synthesizer interface. Quack Yapper buffers streamed model text into speakable phrases, requests WAV audio from a persistent localhost Piper server, and plays validated PCM through a separate sounddevice player. Piper remains an optional `tts` dependency extra. The configured voice is downloaded and preloaded at application startup; `en_US-bryce-medium` is the provisional default.
+Pocket TTS 2.1 is the active implementation, loaded directly in the long-lived call runtime with quantized CPU inference. The optional `tts` extra pins CPU-only PyTorch on every platform. The TTS actor owns sentence buffering, awaits in-process synthesis, and sends PCM frames through the size-one audio queue to the separate sounddevice playback actor. English built-in voices are selectable; `michael` is the provisional default.
 
 ### Echo and automatic barge-in
 

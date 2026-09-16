@@ -24,11 +24,17 @@ from quack_yapper.call_pipeline import (
     TranscriptPart,
     TTSActor,
     UserTurnEnd,
+    _pop_sentence,
 )
 from quack_yapper.conversation import ConversationStore
 from quack_yapper.interfaces import AgentText, AudioFrame, ConversationMessage
 
 _FRAME = AudioFrame(b"\x00\x00", 22_050)
+
+
+async def _frames(*frames: AudioFrame):
+    for frame in frames:
+        yield frame
 
 
 class _Synthesizer:
@@ -195,19 +201,39 @@ class AgentActorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TTSActorTests(unittest.IsolatedAsyncioTestCase):
-    async def test_abort_discards_inflight_synthesis_and_clears_audio(self) -> None:
+    def test_combines_short_lead_in_with_following_sentence(self) -> None:
+        actor = TTSActor(AbortableQueue(), AbortableQueue(), _Synthesizer())
+        actor._buffer = "Sure!"
+
+        self.assertEqual(_pop_sentence(actor), "")
+        actor._buffer += " Here is the longer explanation."
+
+        self.assertEqual(
+            _pop_sentence(actor),
+            "Sure! Here is the longer explanation.",
+        )
+
+    def test_response_end_flushes_short_standalone_answer(self) -> None:
+        actor = TTSActor(AbortableQueue(), AbortableQueue(), _Synthesizer())
+        actor._buffer = "Sure!"
+
+        self.assertEqual(actor._take_buffer(), "Sure!")
+
+    async def test_abort_clears_future_sentence_stream(self) -> None:
         responses = AbortableQueue()
         audio = AbortableQueue(maxsize=1)
-        synthesizer = _Synthesizer()
-        actor = TTSActor(responses, audio, synthesizer)
+        actor = TTSActor(responses, audio, _Synthesizer())
         task = asyncio.create_task(actor.run())
-        await audio.put(AudioSentence("queued", (_FRAME,)))
-        await responses.put(ResponseText("Current sentence."))
-        await synthesizer.started.wait()
+        await responses.put(
+            ResponseText(
+                "Current sentence has five words. Future sentence also has five words."
+            )
+        )
+        current = await asyncio.wait_for(audio.get(), 1)
+        self.assertIsInstance(current, AudioSentence)
+        await asyncio.sleep(0)
 
         await responses.abort(ResponseAborted())
-        await asyncio.sleep(0)
-        synthesizer.release.set()
 
         event = await asyncio.wait_for(audio.await_abort(), 1)
         self.assertIsInstance(event, AudioAborted)
@@ -223,7 +249,7 @@ class PlaybackActorTests(unittest.IsolatedAsyncioTestCase):
         actor = PlaybackActor(audio, acknowledgements, player)
         task = asyncio.create_task(actor.run())
 
-        await audio.put(AudioSentence("Heard sentence.", (_FRAME,)))
+        await audio.put(AudioSentence("Heard sentence.", _frames(_FRAME)))
         await player.started.wait()
         await audio.abort(AudioAborted(), clear_pending=False)
         player.release.set()

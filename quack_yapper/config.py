@@ -15,7 +15,11 @@ logger = logging.getLogger(__name__)
 CONFIG_DIR = Path.home() / ".config" / "quack-yapper"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 MODELS_DIR = CONFIG_DIR / "models"
-TTS_VOICES_DIR = CONFIG_DIR / "voices"
+POCKET_TTS_VOICES = (
+    "alba", "anna", "azelma", "bill_boerst", "caro_davy", "charles", "eponine",
+    "eve", "fantine", "george", "jane", "jean", "javert", "marius",
+    "mary", "michael", "paul", "peter_yearsley", "stuart_bell", "vera",
+)
 _SAFE_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 _DEFAULT_CONFIG_TOML = """\
@@ -33,7 +37,7 @@ input_device = ""  # empty = system default; set to device name to persist selec
 model = ""  # empty = Quack Norris default
 
 [tts]
-voice = "en_US-bryce-medium"
+voice = "michael"
 
 [whisper]
 model = "base"   # tiny, base, small, large-v3-turbo, large-v3
@@ -70,7 +74,7 @@ class AgentConfig:
 
 @dataclass
 class TTSConfig:
-    voice: str = "en_US-bryce-medium"
+    voice: str = "michael"
 
 
 @dataclass
@@ -99,6 +103,9 @@ def load() -> Config:
     audio_raw = raw.get("audio", {})
     agent_raw = raw.get("agent", {})
     tts_raw = raw.get("tts", {})
+    tts_voice = tts_raw.get("voice", "michael")
+    if tts_voice not in POCKET_TTS_VOICES:
+        tts_voice = "michael"
     return Config(
         hotkeys=HotkeyConfig(
             toggle_recording=hotkeys_raw.get("toggle_recording", "ctrl+shift+z"),
@@ -117,9 +124,7 @@ def load() -> Config:
         agent=AgentConfig(
             model=agent_raw.get("model", ""),
         ),
-        tts=TTSConfig(
-            voice=tts_raw.get("voice", "en_US-bryce-medium"),
-        ),
+        tts=TTSConfig(voice=tts_voice),
     )
 
 
