@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 quack-yapper = "quack_yapper.__main__:main"
+quack-yapper-audio = "quack_yapper.commands.audio:main"
 
 [project.optional-dependencies]
 cuda = [

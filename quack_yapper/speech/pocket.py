@@ -26,7 +26,7 @@ class PocketSpeechSynthesizer:
     def __init__(self, settings: PocketTTSSettings) -> None:
         self._settings = settings
         self._model: Any | None = None
-        self._voice_state: Any | None = None
+        self._voice_states: dict[str, Any] = {}
 
     async def preload(self) -> None:
         if self._model is None:
@@ -37,16 +37,32 @@ class PocketSpeechSynthesizer:
             from pocket_tts import TTSModel
 
             model = TTSModel.load_model(language=self._settings.language, quantize=True)
-            voice_state = model.get_state_for_audio_prompt(self._settings.voice)
         except Exception as exc:
             raise PocketTTSError("Pocket TTS model or voice could not be loaded") from exc
         self._model = model
-        self._voice_state = voice_state
+        self._voice_states[self._settings.voice] = model.get_state_for_audio_prompt(
+            self._settings.voice
+        )
 
-    async def stream_sentence(self, text: str) -> AsyncIterator[AudioFrame]:
+    def text_token_count(self, text: str) -> int:
+        if self._model is None:
+            raise RuntimeError("Pocket TTS must be preloaded before counting tokens")
+        tokens = self._model.flow_lm.conditioner.tokenizer(text).tokens[0]
+        return len(tokens)
+
+    async def stream_sentence(
+        self, text: str, voice: str | None = None
+    ) -> AsyncIterator[AudioFrame]:
         await self.preload()
         try:
-            chunks = self._model.generate_audio_stream(self._voice_state, text)
+            selected_voice = voice or self._settings.voice
+            voice_state = self._voice_states.get(selected_voice)
+            if voice_state is None:
+                voice_state = await asyncio.to_thread(
+                    self._model.get_state_for_audio_prompt, selected_voice
+                )
+                self._voice_states[selected_voice] = voice_state
+            chunks = self._model.generate_audio_stream(voice_state, text)
             while (chunk := await asyncio.to_thread(_next_chunk, chunks)) is not _END:
                 frame = _audio_frame(chunk, self._model.sample_rate)
                 if frame is not None:
