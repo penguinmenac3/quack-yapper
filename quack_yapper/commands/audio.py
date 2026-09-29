@@ -216,13 +216,22 @@ def _write_audio(frames: list[AudioFrame], output: Path) -> None:
             container.mux(packet)
 
 
+def _read_transcript(source: str) -> str:
+    if source == "-":
+        return sys.stdin.read()
+    return Path(source).read_text(encoding="utf-8")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="quack-yapper-audio",
         description="Turn a Speaker: text transcript into a WAV or MP3 document.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("transcript", type=Path, help="UTF-8 transcript file")
+    parser.add_argument(
+        "transcript",
+        help="UTF-8 transcript file, or - to read from stdin",
+    )
     parser.add_argument(
         "output",
         type=Path,
@@ -244,7 +253,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     try:
-        turns = parse_transcript(args.transcript.read_text(encoding="utf-8"))
+        turns = parse_transcript(_read_transcript(args.transcript))
         config = load()
         default_voice = args.voice or config.tts.voice
         if default_voice not in POCKET_TTS_VOICES:

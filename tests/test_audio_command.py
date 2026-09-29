@@ -6,10 +6,12 @@ from contextlib import redirect_stderr
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import patch
 
 from quack_yapper.commands.audio import (
     _assign_speaker_voices,
     _progress_bar,
+    _read_transcript,
     _speaker_voices,
     _tts_chunks,
     _write_audio,
@@ -59,6 +61,18 @@ class AudioCommandTests(unittest.TestCase):
             progress = _progress_bar(10)
             progress(10)
         self.assertIn("100%", output.getvalue())
+
+    def test_accepts_stdin_input_marker(self) -> None:
+        args = build_parser().parse_args(["-"])
+        self.assertEqual(args.transcript, "-")
+        self.assertIsNone(args.output)
+
+    def test_reads_stdin(self) -> None:
+        with patch(
+            "quack_yapper.commands.audio.sys.stdin",
+            io.StringIO("Professor: Hello."),
+        ):
+            self.assertEqual(_read_transcript("-"), "Professor: Hello.")
 
     def test_output_file_is_optional_for_playback(self) -> None:
         args = build_parser().parse_args(["lecture.md"])

@@ -14,6 +14,7 @@ Install the optional TTS dependencies, then render a `Speaker: text` transcript:
 uv run quack-yapper-audio transcript.txt lecture.wav --speaker-voice Professor=george --speaker-voice Student=anna
 uv run quack-yapper-audio transcript.txt lecture.mp3
 uv run quack-yapper-audio transcript.txt
+printf "Professor: A short text." | uv run quack-yapper-audio -
 ```
 
 Omit the output path to play the transcript directly through the speakers. A progress bar is printed while the transcript is synthesized. By default, speakers receive distinct voices in first-seen order: Vera, Michael, Mary, Paul, then the remaining voices in random order. Use `--voice` to use one voice for all speakers, or repeat `--speaker-voice` for explicit per-speaker voices.
