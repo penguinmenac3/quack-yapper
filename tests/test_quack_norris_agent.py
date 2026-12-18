@@ -4,7 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from quack_norris.core import ErrorOutput, TextOutput
+from quack_norris.core import ErrorOutput, TextOutput, ToolCallOutput, ToolResultOutput
+from quack_norris.core.llm import ToolResult
 
 from quack_yapper.agents.quack_norris import ConversationAgentError, QuackNorrisConversationAgent
 from quack_yapper.interfaces import ConversationMessage
@@ -38,6 +39,52 @@ class QuackNorrisConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("plain spoken text only", calls[0]["system_prompt"])
         self.assertIn("Never use Markdown", calls[0]["system_prompt"])
         self.assertFalse(await calls[0]["on_permission_request"](object()))
+
+    async def test_advertises_available_worker_tools(self) -> None:
+        calls = []
+
+        async def agent_fn(**kwargs):
+            calls.append(kwargs)
+            return ""
+
+        tools = [SimpleNamespace(name="list_projects"), SimpleNamespace(name="create_worker")]
+        adapter = QuackNorrisConversationAgent(
+            "test/model", agent_fn=agent_fn, tools_provider=lambda: tools
+        )
+        _ = [event async for event in adapter.respond((ConversationMessage("user", "What can you do?"),))]
+
+        self.assertIs(calls[0]["tools"], tools)
+        self.assertIn("list_projects", calls[0]["system_prompt"])
+        self.assertIn("create_worker", calls[0]["system_prompt"])
+        self.assertNotIn("no action tools", calls[0]["system_prompt"])
+
+    async def test_logs_tool_names_and_status_without_arguments_or_results(self) -> None:
+        async def agent_fn(**kwargs):
+            await kwargs["on_output"](
+                ToolCallOutput("fake-call", "list_projects", {"query": "private text", "sensitive": "FAKE-KEY-FOR-TESTING"}, False)
+            )
+            await kwargs["on_output"](
+                ToolResultOutput("fake-call", "list_projects", ToolResult("private result"))
+            )
+            return ""
+
+        adapter = QuackNorrisConversationAgent(
+            "test/model",
+            agent_fn=agent_fn,
+            tools_provider=lambda: [SimpleNamespace(name="list_projects")],
+        )
+        with self.assertLogs("quack_yapper.agents.quack_norris", level="INFO") as captured:
+            _ = [event async for event in adapter.respond((ConversationMessage("user", "Check projects"),))]
+
+        output = "\n".join(captured.output)
+        self.assertIn("list_projects", output)
+        self.assertIn("fields=['query']", output)
+        self.assertIn("result_bytes=14", output)
+        self.assertNotIn("sensitive", output)
+        self.assertNotIn("FAKE-KEY-FOR-TESTING", output)
+        self.assertNotIn("private text", output)
+        self.assertNotIn("private result", output)
+        self.assertNotIn("fake-call", output)
 
     async def test_maps_provider_error_to_safe_adapter_error(self) -> None:
         async def agent_fn(**kwargs):

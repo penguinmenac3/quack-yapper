@@ -298,6 +298,7 @@ class AgentActor:
         conversation: ConversationStore,
         greeting: str,
         state_callback: Callable[[str], None],
+        speech_barrier: asyncio.Event | None = None,
     ) -> None:
         self._input = input_queue
         self._responses = response_queue
@@ -306,6 +307,9 @@ class AgentActor:
         self._conversation = conversation
         self._greeting = greeting
         self._state_callback = state_callback
+        self._speech_barrier = speech_barrier if speech_barrier is not None else asyncio.Event()
+        if speech_barrier is None:
+            self._speech_barrier.set()
         self._call_active = False
         self._call_end_pending = False
         self._generating = False
@@ -358,6 +362,7 @@ class AgentActor:
     async def _handle_input(self, event: InputEvent) -> None:
         if isinstance(event, CallStarted):
             self._call_active = True
+            self._speech_barrier.clear()
             self._conversation.append(CallBoundary("call_started"))
             self._heard_parts = []
             self._playback_started = False
@@ -377,6 +382,7 @@ class AgentActor:
             else:
                 self._conversation.append(CallBoundary("call_ended"))
         elif isinstance(event, UserSpeechStarted) and self._response_open:
+            self._speech_barrier.clear()
             if self._playback_started:
                 self._user_interrupting = True
             await self._abort_generation()
@@ -385,6 +391,7 @@ class AgentActor:
             )
             await self._responses.abort(response_abort)
         elif isinstance(event, ForceInterruption) and self._response_open:
+            self._speech_barrier.clear()
             if self._playback_started:
                 self._user_interrupting = True
             self._force_interrupting = True
@@ -407,6 +414,8 @@ class AgentActor:
             self._state_callback("speaking")
         elif isinstance(event, SentencePlayed):
             self._heard_parts.append(event.text)
+            if not self._user_interrupting and not self._force_interrupting:
+                self._speech_barrier.set()
         elif isinstance(event, (PlaybackCompleted, PlaybackAborted)):
             text = " ".join(self._heard_parts).strip()
             if text:
@@ -415,6 +424,10 @@ class AgentActor:
             self._playback_started = False
             self._force_interrupting = False
             self._response_open = False
+            if isinstance(event, PlaybackAborted):
+                self._speech_barrier.clear()
+            else:
+                self._speech_barrier.set()
             if self._deferred_user_turns:
                 self._commit_user_turn(" ".join(self._deferred_user_turns))
                 self._deferred_user_turns = []
@@ -437,6 +450,7 @@ class AgentActor:
         self._user_turn_ready = False
         self._generating = True
         self._response_open = True
+        self._speech_barrier.clear()
         self._state_callback("thinking")
         self._stream = self._agent_factory().respond(self._conversation.messages())
         self._next_token = asyncio.create_task(anext(self._stream))
@@ -616,6 +630,7 @@ class CallPipeline:
         conversation: ConversationStore,
         greeting: str,
         state_callback: Callable[[str], None],
+        speech_barrier: asyncio.Event | None = None,
     ) -> None:
         self._commands: AbortableQueue[CallStarted | CallEnded | Shutdown] = AbortableQueue()
         self._input: AbortableQueue[InputEvent] = AbortableQueue()
@@ -632,6 +647,7 @@ class CallPipeline:
                 conversation,
                 greeting,
                 state_callback,
+                speech_barrier,
             ),
             TTSActor(self._responses, self._audio, synthesizer),
             PlaybackActor(self._audio, self._playback, player),

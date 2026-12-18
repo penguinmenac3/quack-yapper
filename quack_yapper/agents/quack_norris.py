@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import AsyncIterator, Sequence
+import json
+import logging
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
-from quack_norris.core import ErrorOutput, LLM, TextOutput, agent
+from quack_norris.core import ErrorOutput, LLM, TextOutput, ToolCallOutput, ToolResultOutput, agent
 from quack_norris.core.llm import AssistantMessage, UserMessage
 
 from quack_yapper.interfaces import AgentText, ConversationMessage
@@ -15,9 +17,10 @@ Always respond in English, even when the user speaks another language. You may u
 Every user message is an automatic speech transcript and may contain missing, duplicated, or incorrectly recognized words. Infer obvious corrections from context without calling attention to minor errors. If the intended meaning is materially unclear, ask a concise clarifying question. Prefer offering likely interpretations or short rephrasings instead of asking the user to repeat the same words.
 Respond naturally and concisely in language suitable for speech.
 Output plain spoken text only. Never use Markdown, headings, tables, bullet markers, emphasis markers, code fences, or other visual formatting. The response will be read aloud, so write exactly what should be spoken.
-You currently have no action tools, so never claim that you performed an external action.
 """
 _END = object()
+logger = logging.getLogger(__name__)
+_TOOL_FIELDS = frozenset({"working_directory", "initial_task", "worker_id", "steering_input", "query"})
 
 
 class ConversationAgentError(RuntimeError):
@@ -31,6 +34,7 @@ class QuackNorrisConversationAgent:
         system_prompt: str = _SYSTEM_PROMPT,
         agent_fn: Any = agent,
         manage_llm: bool = False,
+        tools_provider: Callable[[], list[Any]] | None = None,
     ) -> None:
         if not model and not manage_llm:
             raise ValueError("model must not be empty")
@@ -38,10 +42,15 @@ class QuackNorrisConversationAgent:
         self._system_prompt = system_prompt
         self._agent_fn = agent_fn
         self._manage_llm = manage_llm
+        self._tools_provider = tools_provider
 
     @classmethod
-    def from_global_config(cls, preferred_model: str | None = None) -> QuackNorrisConversationAgent:
-        return cls(preferred_model, manage_llm=True)
+    def from_global_config(
+        cls,
+        preferred_model: str | None = None,
+        tools_provider: Callable[[], list[Any]] | None = None,
+    ) -> QuackNorrisConversationAgent:
+        return cls(preferred_model, manage_llm=True, tools_provider=tools_provider)
 
     @staticmethod
     async def discover_model_options() -> tuple[str | None, list[str]]:
@@ -78,19 +87,44 @@ class QuackNorrisConversationAgent:
             for message in messages
         ]
         output: asyncio.Queue[AgentText | ConversationAgentError | object] = asyncio.Queue()
+        tool_names: set[str] = set()
 
         async def on_output(item: Any) -> None:
             if isinstance(item, TextOutput) and item.text:
                 await output.put(AgentText(item.text))
             elif isinstance(item, ErrorOutput):
                 await output.put(ConversationAgentError(item.message))
+            elif isinstance(item, ToolCallOutput) and item.tool_name in tool_names:
+                fields = sorted(_TOOL_FIELDS.intersection(item.arguments))
+                logger.warning("Foreground tool requested: %s (fields=%s)", item.tool_name, fields)
+            elif isinstance(item, ToolResultOutput) and item.tool_name in tool_names:
+                content = item.result.content
+                try:
+                    value = json.loads(content)
+                except (TypeError, ValueError):
+                    value = None
+                count = len(value) if isinstance(value, (dict, list)) else None
+                logger.warning(
+                    "Foreground tool finished: %s (error=%s, result_bytes=%s, items=%s)",
+                    item.tool_name, item.result.is_error, len(content.encode("utf-8")), count,
+                )
 
         async def run() -> None:
             try:
+                tools = self._tools_provider() if self._tools_provider is not None else []
+                tool_names.update(tool.name for tool in tools)
+                if tools:
+                    names = ", ".join(tool.name for tool in tools)
+                    prompt = (
+                        f"{self._system_prompt}\nAvailable tools: {names}. "
+                        "Use tools only when needed; never claim an action succeeded before its result confirms it."
+                    )
+                else:
+                    prompt = f"{self._system_prompt}\nNo tools are available; do not claim external actions."
                 await self._agent_fn(
                     model=model,
-                    system_prompt=self._system_prompt,
-                    tools=[],
+                    system_prompt=prompt,
+                    tools=tools,
                     chat_history=history,
                     on_permission_request=lambda _request: _deny_permission(),
                     on_output=on_output,

@@ -30,6 +30,18 @@ class HotkeyConfigTests(unittest.TestCase):
         self.assertEqual(config.conversation.end_of_turn_silence_seconds, 0.45)
 
 
+class LoadWorkerConfigTests(unittest.TestCase):
+    def test_uses_configured_project_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "config.toml"
+            path.write_text('[workers]\nproject_roots = ["C:/Code", "D:/Projects"]\n', encoding="utf-8")
+
+            with patch("quack_yapper.config.CONFIG_FILE", path):
+                config = load()
+
+            self.assertEqual(config.workers.project_roots, ("C:/Code", "D:/Projects"))
+
+
 class LoadTTSConfigTests(unittest.TestCase):
     def test_migrates_obsolete_piper_voice_to_pocket_default(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

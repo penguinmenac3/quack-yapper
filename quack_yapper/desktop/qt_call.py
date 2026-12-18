@@ -16,6 +16,7 @@ from quack_yapper.speech.cues import ThinkingSound
 from quack_yapper.speech.player import SoundDeviceAudioPlayer
 from quack_yapper.speech.pocket import PocketSpeechSynthesizer, PocketTTSError, PocketTTSSettings
 from quack_yapper.speech.transcriber import FasterWhisperStreamingTranscriber
+from quack_yapper.worker_manager import WorkerManager, make_worker_tools
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,9 @@ class CallPipelineWorker(QThread):
         thinking = ThinkingSound(
             SoundDeviceAudioPlayer(level_callback=self._on_cue_level)
         )
+        speech_barrier = asyncio.Event()
+        speech_barrier.set()
+        manager = WorkerManager(self._config.workers, speech_barrier=speech_barrier)
         turns = configured_continuous_turn_source(
             self._config,
             self._transcriber,
@@ -88,13 +92,15 @@ class CallPipelineWorker(QThread):
         self._pipeline = CallPipeline(
             turns,
             lambda: QuackNorrisConversationAgent.from_global_config(
-                self._config.agent.model or None
+                self._config.agent.model or None,
+                tools_provider=lambda: make_worker_tools(manager),
             ),
             synthesizer,
             player,
             self._conversation,
             DEFAULT_GREETING,
             on_state,
+            speech_barrier,
         )
         self._ready.set()
         with self._lock:
@@ -109,6 +115,7 @@ class CallPipelineWorker(QThread):
             self.call_failed.emit("Call pipeline failed")
         finally:
             loop.run_until_complete(thinking.stop())
+            loop.run_until_complete(manager.close())
             loop.run_until_complete(loop.shutdown_asyncgens())
             loop.close()
             self._loop = None

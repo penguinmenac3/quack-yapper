@@ -42,6 +42,9 @@ voice = "michael"
 [conversation]
 end_of_turn_silence_seconds = 0.45
 
+[workers]
+project_roots = []
+
 [whisper]
 model = "base"   # tiny, base, small, large-v3-turbo, large-v3
 device = "auto"  # setup replaces auto with cpu or cuda
@@ -86,6 +89,11 @@ class ConversationConfig:
 
 
 @dataclass
+class WorkerConfig:
+    project_roots: tuple[str, ...] = ()
+
+
+@dataclass
 class Config:
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
     whisper: WhisperConfig = field(default_factory=WhisperConfig)
@@ -94,6 +102,7 @@ class Config:
     agent: AgentConfig = field(default_factory=AgentConfig)
     tts: TTSConfig = field(default_factory=TTSConfig)
     conversation: ConversationConfig = field(default_factory=ConversationConfig)
+    workers: WorkerConfig = field(default_factory=WorkerConfig)
 
 
 def _ensure_defaults() -> None:
@@ -113,6 +122,12 @@ def load() -> Config:
     agent_raw = raw.get("agent", {})
     tts_raw = raw.get("tts", {})
     conversation_raw = raw.get("conversation", {})
+    workers_raw = raw.get("workers", {})
+    project_roots_raw = workers_raw.get("project_roots", [])
+    project_roots = tuple(
+        root for root in project_roots_raw
+        if isinstance(root, str) and root.strip() and len(root) <= 1024
+    ) if isinstance(project_roots_raw, list) else ()
     tts_voice = tts_raw.get("voice", "michael")
     if tts_voice not in POCKET_TTS_VOICES:
         tts_voice = "michael"
@@ -145,6 +160,7 @@ def load() -> Config:
         conversation=ConversationConfig(
             end_of_turn_silence_seconds=float(endpoint_silence),
         ),
+        workers=WorkerConfig(project_roots=project_roots),
     )
 
 

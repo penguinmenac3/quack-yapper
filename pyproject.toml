@@ -11,6 +11,7 @@ dependencies = [
     "pynput",
     "qtawesome",
     "quack-norris==4.0.0",
+    "agent-client-protocol==0.12.1",
 ]
 
 [project.scripts]

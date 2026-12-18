@@ -150,6 +150,39 @@ class InputActorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AgentActorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_speech_barrier_opens_after_sentence_and_closes_on_interruption(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            barrier = asyncio.Event()
+            actor = AgentActor(
+                AbortableQueue(), AbortableQueue(), AbortableQueue(),
+                _Agent, ConversationStore(Path(temp_dir) / "conversation.jsonl"),
+                "Greeting.", lambda _state: None, barrier,
+            )
+            await actor._handle_input(CallStarted())
+            self.assertFalse(barrier.is_set())
+            await actor._handle_playback(SentencePlayed("Audible preamble."))
+            self.assertTrue(barrier.is_set())
+            await actor._handle_input(UserSpeechStarted())
+            self.assertFalse(barrier.is_set())
+            await actor._handle_playback(PlaybackAborted())
+            self.assertFalse(barrier.is_set())
+
+    async def test_barrier_opens_during_response_before_generation_ends(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            barrier = asyncio.Event()
+            actor = AgentActor(
+                AbortableQueue(), AbortableQueue(), AbortableQueue(),
+                _Agent, ConversationStore(Path(temp_dir) / "conversation.jsonl"),
+                "Greeting.", lambda _state: None, barrier,
+            )
+            actor._call_active = True
+            actor._user_turn_ready = True
+            await actor._maybe_start_generation()
+            self.assertFalse(barrier.is_set())
+            await actor._handle_playback(SentencePlayed("I will investigate."))
+            self.assertTrue(barrier.is_set())
+            await actor._abort_generation()
+
     async def test_prefixes_user_turn_that_interrupts_audible_playback(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             store = ConversationStore(Path(temp_dir) / "conversation.jsonl")
